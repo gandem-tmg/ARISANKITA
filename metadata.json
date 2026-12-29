@@ -1,0 +1,6 @@
+{
+  "name": "ArisanKita",
+  "description": "Aplikasi arisan dan pertemuan rutin dengan kocokan undian, daftar anggota, catatan iuran lengkap, laporan keuangan transparan, galeri, pengumuman, chat pengurus, dan dashboard admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

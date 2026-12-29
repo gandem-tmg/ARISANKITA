@@ -1,0 +1,646 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberUids(listData) {
+      return listData is list &&
+             listData.size() >= 1 &&
+             listData.size() <= 100 &&
+             listData[0] is string;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'sigandem@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isSharedSubcollectionMember(data) {
+      return isSignedIn() && (request.auth.uid in data.memberUids || data.ownerId == request.auth.uid);
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role in ['pengurus', 'anggota'] &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('activeWorkspaceId' in data) || (data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidInviteCode(data) {
+      return data.workspaceId is string && isValidId(data.workspaceId) &&
+             data.workspaceName is string && data.workspaceName.size() >= 2 && data.workspaceName.size() <= 100 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkspace(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 20 &&
+             data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+             data.meetingSchedule is string && data.meetingSchedule.size() >= 1 && data.meetingSchedule.size() <= 120 &&
+             data.meetingLocation is string && data.meetingLocation.size() >= 1 && data.meetingLocation.size() <= 160 &&
+             (!('meetingFrequency' in data) || data.meetingFrequency in ['harian', 'mingguan', 'bulanan', 'kustom']) &&
+             (!('meetingInterval' in data) || (data.meetingInterval is int && data.meetingInterval >= 1 && data.meetingInterval <= 36)) &&
+             (!('meetingIntervalUnit' in data) || data.meetingIntervalUnit in ['hari', 'minggu', 'bulan']) &&
+             (!('nextMeetingDateMillis' in data) || (data.nextMeetingDateMillis is int && data.nextMeetingDateMillis >= 0 && data.nextMeetingDateMillis <= 4102444800000)) &&
+             (!('nextMeetingTime' in data) || (data.nextMeetingTime is string && data.nextMeetingTime.size() <= 40)) &&
+             (!('nextMeetingHost' in data) || (data.nextMeetingHost is string && data.nextMeetingHost.size() <= 100)) &&
+             (!('nextMeetingNotes' in data) || (data.nextMeetingNotes is string && data.nextMeetingNotes.size() <= 300)) &&
+             data.arisanAmount is int && data.arisanAmount >= 0 && data.arisanAmount <= 100000000 &&
+             data.currentRound is int && data.currentRound >= 1 && data.currentRound <= 1000 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidJoinRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('contactLabel' in data) || (data.contactLabel is string && data.contactLabel.size() <= 40)) &&
+             data.role in ['pengurus', 'anggota'] &&
+             data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 500 &&
+             data.winCount is int && data.winCount >= 0 && data.winCount <= 500 &&
+             data.wonCurrentCycle is bool &&
+             (!('joinArisan' in data) || data.joinArisan is bool) &&
+             (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() <= 128)) &&
+             (!('lastWonRound' in data) || (data.lastWonRound is int && data.lastWonRound >= 0 && data.lastWonRound <= 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDuesCategory(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.defaultAmount is int && data.defaultAmount >= 0 && data.defaultAmount <= 100000000 &&
+             (!('customAmount' in data) || data.customAmount is bool) &&
+             data.mandatory is bool &&
+             data.categoryType in ['arisan', 'sosial', 'kas', 'lainnya'] &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDuesPayment(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.memberId is string && isValidId(data.memberId) &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+             data.categoryId is string && isValidId(data.categoryId) &&
+             data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+             data.period is string && data.period.size() >= 1 && data.period.size() <= 40 &&
+             data.amount is int && data.amount >= 0 && data.amount <= 100000000 &&
+             data.status in ['lunas', 'belum'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTransaction(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.txType in ['pemasukan', 'pengeluaran'] &&
+             data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+             data.amount is int && data.amount >= 1 && data.amount <= 1000000000 &&
+             data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 80 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDrawRecord(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 1000 &&
+             data.winnerMemberId is string && isValidId(data.winnerMemberId) &&
+             data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 80 &&
+             data.prizeAmount is int && data.prizeAmount >= 0 && data.prizeAmount <= 1000000000 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+             data.priority in ['penting', 'info'] &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGalleryItem(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             (!('caption' in data) || (data.caption is string && data.caption.size() <= 300)) &&
+             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 1000)) &&
+             (!('presetKey' in data) || (data.presetKey is string && data.presetKey.size() <= 40)) &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomMenu(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.subtitle is string && data.subtitle.size() >= 1 && data.subtitle.size() <= 140 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1500 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 &&
+             data.menuType in ['info', 'jadwal', 'aturan', 'keuangan', 'kegiatan'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatThread(data) {
+      return data.memberUid is string && isValidId(data.memberUid) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+             (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 300)) &&
+             data.unreadForAdmin is int && data.unreadForAdmin >= 0 && data.unreadForAdmin <= 9999 &&
+             data.unreadForMember is int && data.unreadForMember >= 0 && data.unreadForMember <= 9999 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.memberUid is string && isValidId(data.memberUid) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.senderUid is string && isValidId(data.senderUid) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.senderRole in ['pengurus', 'anggota'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    // 1. User Profiles (PII strictly isolated to owner or global admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'activeWorkspaceId', 'createdAt', 'updatedAt']) &&
+                       (incoming().role == 'anggota' || isBootstrappedAdmin());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       (isOwner(userId) || isAdmin()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (incoming().role == existing().role || isAdmin()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'role', 'activeWorkspaceId', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Global Admin Records
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if false;
+      allow create: if isBootstrappedAdmin() &&
+                       isValidId(adminId) &&
+                       isValidAdminRecord(incoming()) &&
+                       incoming().userId == adminId &&
+                       incoming().keys().hasAll(['userId', 'email', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'createdAt']);
+      allow update: if isBootstrappedAdmin() &&
+                       isValidId(adminId) &&
+                       isValidAdminRecord(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if false;
+    }
+
+    // 3. Invite Codes (single-doc lookup only, zero listing/scraping)
+    match /invite_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(code) &&
+                       isValidInviteCode(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['workspaceId', 'workspaceName', 'ownerId', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['workspaceId', 'workspaceName', 'ownerId', 'active', 'createdAt', 'updatedAt']) &&
+                       exists(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)) &&
+                       get(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(code) &&
+                       isValidInviteCode(incoming()) &&
+                       (existing().ownerId == request.auth.uid || isAdmin()) &&
+                       incoming().workspaceId == existing().workspaceId &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['workspaceName', 'active', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(code) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // 4. Workspaces (Arisan Groups)
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() &&
+                    isValidId(workspaceId) &&
+                    (request.auth.uid in existing().memberUids || existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+                     (request.auth.uid in resource.data.memberUids || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['name', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'arisanAmount', 'currentRound', 'ownerId', 'ownerName', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerId', 'ownerName', 'memberUids', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       isValidWorkspace(incoming()) &&
+                       (existing().ownerId == request.auth.uid || isAdmin()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerName', 'memberUids', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // 4a. Join Requests
+      match /join_requests/{reqUid} {
+        allow get: if isSignedIn() &&
+                      isValidId(workspaceId) &&
+                      isValidId(reqUid) &&
+                      (isOwner(reqUid) || existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() &&
+                       (resource.data.ownerId == request.auth.uid || resource.data.userId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(reqUid) &&
+                         isOwner(reqUid) &&
+                         isValidJoinRequest(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().status == 'pending' &&
+                         incoming().keys().hasAll(['userId', 'ownerId', 'displayName', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'ownerId', 'displayName', 'note', 'status', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(reqUid) &&
+                         isValidJoinRequest(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(reqUid) &&
+                         (isOwner(reqUid) || existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4b. Arisan Members Directory
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(memberId) &&
+                         isValidMember(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'role', 'slotNumber', 'winCount', 'wonCurrentCycle', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'contactLabel', 'role', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(memberId) &&
+                         isValidMember(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'contactLabel', 'role', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4c. Dues Categories
+      match /dues_categories/{catId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(catId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(catId) &&
+                         isValidDuesCategory(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'defaultAmount', 'mandatory', 'categoryType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'defaultAmount', 'customAmount', 'mandatory', 'categoryType', 'description', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(catId) &&
+                         isValidDuesCategory(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'defaultAmount', 'customAmount', 'mandatory', 'categoryType', 'description', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(catId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4d. Dues Payments
+      match /dues_payments/{payId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(payId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(payId) &&
+                         isValidDuesPayment(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'memberId', 'memberName', 'categoryId', 'categoryName', 'period', 'amount', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'memberId', 'memberName', 'categoryId', 'categoryName', 'period', 'amount', 'status', 'note', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(payId) &&
+                         isValidDuesPayment(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberName', 'categoryName', 'period', 'amount', 'status', 'note', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(payId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4e. Transparent Finance Ledger Transactions
+      match /transactions/{txId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(txId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(txId) &&
+                         isValidTransaction(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'txType', 'categoryName', 'description', 'amount', 'recordedByName', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'txType', 'categoryName', 'description', 'amount', 'recordedByName', 'dateLabel', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(txId) &&
+                         isValidTransaction(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'txType', 'categoryName', 'description', 'amount', 'recordedByName', 'dateLabel', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(txId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4f. Draw History (Kocokan Undian)
+      match /draws/{drawId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(drawId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(drawId) &&
+                         isValidDrawRecord(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'roundNumber', 'winnerMemberId', 'winnerName', 'prizeAmount', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'roundNumber', 'winnerMemberId', 'winnerName', 'prizeAmount', 'dateLabel', 'notes', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(drawId) &&
+                         isValidDrawRecord(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'notes', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(drawId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4g. Announcements
+      match /announcements/{annId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(annId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(annId) &&
+                         isValidAnnouncement(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'title', 'body', 'priority', 'authorName', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'title', 'body', 'priority', 'authorName', 'dateLabel', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(annId) &&
+                         isValidAnnouncement(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'body', 'priority', 'authorName', 'dateLabel', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(annId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4h. Gallery Items
+      match /gallery_items/{itemId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(itemId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(itemId) &&
+                         isValidGalleryItem(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'title', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'title', 'caption', 'photoUri', 'presetKey', 'dateLabel', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(itemId) &&
+                         isValidGalleryItem(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'caption', 'photoUri', 'presetKey', 'dateLabel', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(itemId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4i. Custom Menus created by Pengurus/Admin
+      match /custom_menus/{menuId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(menuId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(menuId) &&
+                         isValidCustomMenu(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'title', 'subtitle', 'content', 'iconKey', 'menuType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'title', 'subtitle', 'content', 'iconKey', 'menuType', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(menuId) &&
+                         isValidCustomMenu(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'subtitle', 'content', 'iconKey', 'menuType', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(menuId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4j. Private Direct Chat Threads (Member <-> Pengurus)
+      match /chat_threads/{threadId} {
+        allow get: if isSignedIn() &&
+                      isValidId(workspaceId) &&
+                      isValidId(threadId) &&
+                      (existing().memberUid == request.auth.uid || existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() &&
+                       (resource.data.memberUid == request.auth.uid || resource.data.ownerId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(threadId) &&
+                         isValidChatThread(incoming()) &&
+                         incoming().memberUid == threadId &&
+                         (incoming().memberUid == request.auth.uid || incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['memberUid', 'ownerId', 'memberName', 'unreadForAdmin', 'unreadForMember', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['memberUid', 'ownerId', 'memberName', 'lastMessage', 'unreadForAdmin', 'unreadForMember', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(threadId) &&
+                         isValidChatThread(incoming()) &&
+                         (existing().memberUid == request.auth.uid || existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().memberUid == existing().memberUid &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'lastMessage', 'unreadForAdmin', 'unreadForMember', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(threadId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        match /messages/{messageId} {
+          allow get: if isSignedIn() &&
+                        isValidId(workspaceId) &&
+                        isValidId(threadId) &&
+                        isValidId(messageId) &&
+                        (existing().memberUid == request.auth.uid || existing().ownerId == request.auth.uid || isAdmin());
+          allow list: if isSignedIn() &&
+                         (resource.data.memberUid == request.auth.uid || resource.data.ownerId == request.auth.uid);
+
+          allow create: if isSignedIn() &&
+                           isValidId(workspaceId) &&
+                           isValidId(threadId) &&
+                           isValidId(messageId) &&
+                           isValidChatMessage(incoming()) &&
+                           incoming().memberUid == threadId &&
+                           incoming().senderUid == request.auth.uid &&
+                           (incoming().memberUid == request.auth.uid || incoming().ownerId == request.auth.uid) &&
+                           incoming().keys().hasAll(['memberUid', 'ownerId', 'senderUid', 'senderName', 'senderRole', 'text', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['memberUid', 'ownerId', 'senderUid', 'senderName', 'senderRole', 'text', 'createdAt', 'updatedAt']) &&
+                           exists(/databases/$(database)/documents/workspaces/$(workspaceId)/chat_threads/$(threadId));
+
+          allow update: if false;
+          allow delete: if isSignedIn() &&
+                           isValidId(workspaceId) &&
+                           isValidId(threadId) &&
+                           isValidId(messageId) &&
+                           (existing().ownerId == request.auth.uid || isAdmin());
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,649 @@
+package com.example.ui.admin
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EventRepeat
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.ArisanMember
+import com.example.data.CustomMenu
+import com.example.data.DuesCategory
+import com.example.data.FcmTopicHelper
+import com.example.data.FinanceTransaction
+import com.example.data.JoinRequest
+import com.example.data.LocalNotificationHelper
+import com.example.data.Workspace
+import com.example.ui.components.GroupQrDialog
+import com.example.ui.components.MeetingScheduleConfig
+import com.example.ui.components.MeetingScheduleEditor
+import com.example.ui.components.formatMeetingDate
+import com.example.ui.components.formatRupiah
+import com.example.ui.components.frequencyDisplayLabel
+import com.example.ui.components.toMeetingConfig
+
+@Composable
+fun AdminDashboardScreen(
+    workspace: Workspace,
+    members: List<ArisanMember>,
+    categories: List<DuesCategory>,
+    transactions: List<FinanceTransaction>,
+    customMenus: List<CustomMenu>,
+    joinRequests: List<JoinRequest>,
+    onUpdateSettings: (name: String, desc: String, scheduleConfig: MeetingScheduleConfig, location: String, amount: Long) -> Unit,
+    onAdvanceNextMeeting: () -> Unit,
+    onAddCategory: (name: String, amount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String) -> Unit,
+    onDeleteCategory: (DuesCategory) -> Unit,
+    onAddCustomMenu: (title: String, subtitle: String, content: String, iconKey: String, menuType: String) -> Unit,
+    onDeleteCustomMenu: (CustomMenu) -> Unit,
+    onBroadcastAnnouncement: (title: String, body: String, priority: String) -> Unit,
+    onApproveRequest: (JoinRequest) -> Unit,
+    onRejectRequest: (JoinRequest) -> Unit,
+    onOpenNewWorkspace: () -> Unit,
+) {
+    val context = LocalContext.current
+    val balance = remember(transactions) {
+        transactions.sumOf { if (it.txType == "pemasukan") it.amount else -it.amount }
+    }
+
+    var showEditWorkspace by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
+    var showAddCategory by remember { mutableStateOf(false) }
+    var showBroadcast by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var notifGranted by remember { mutableStateOf(LocalNotificationHelper.canPostNotifications(context)) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifGranted = granted
+        if (granted) {
+            FcmTopicHelper.subscribeToWorkspace(workspace.id)
+        }
+    }
+    val fcmTopic = remember(workspace.id) { FcmTopicHelper.topicForWorkspace(workspace.id) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text(
+                text = "Dashboard Pengurus / Admin",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Kelola anggota, jenis iuran, menu tambahan, pengaturan grup, dan pengumuman penting.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // KPI row
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminKpiCard("Saldo Bersih", formatRupiah(balance), Modifier.weight(1.3f))
+                AdminKpiCard("Anggota", "${members.size} org", Modifier.weight(0.85f))
+                AdminKpiCard("Menu", "${customMenus.size}", Modifier.weight(0.75f))
+            }
+        }
+
+        // Invite code & group settings card
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(20.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(workspace.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    val freqText = frequencyDisplayLabel(
+                        workspace.meetingFrequency,
+                        workspace.meetingInterval,
+                        workspace.meetingIntervalUnit
+                    )
+                    val nextDateText = if (workspace.nextMeetingDateMillis > 0L) {
+                        formatMeetingDate(workspace.nextMeetingDateMillis) +
+                            if (workspace.nextMeetingTime.isNotBlank()) " • ${workspace.nextMeetingTime}" else ""
+                    } else "Belum dipilih"
+                    Text(
+                        buildString {
+                            appendLine("Kode Undangan: ${workspace.inviteCode}")
+                            appendLine("Frekuensi: $freqText")
+                            appendLine("Jadwal Rutin: ${workspace.meetingSchedule}")
+                            appendLine("Pertemuan Berikutnya: $nextDateText")
+                            if (workspace.nextMeetingHost.isNotBlank()) appendLine("Tuan Rumah / PIC: ${workspace.nextMeetingHost}")
+                            if (workspace.nextMeetingNotes.isNotBlank()) appendLine("Agenda: ${workspace.nextMeetingNotes}")
+                            append("Lokasi: ${workspace.meetingLocation}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showEditWorkspace = true },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ubah Grup")
+                        }
+                        OutlinedButton(
+                            onClick = onAdvanceNextMeeting,
+                            modifier = Modifier.weight(1f).testTag("admin_advance_meeting_button")
+                        ) {
+                            Icon(Icons.Outlined.EventRepeat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Majukan Jadwal")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { showQrDialog = true },
+                            modifier = Modifier.weight(1f).testTag("admin_qr_button")
+                        ) {
+                            Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("QR Grup")
+                        }
+                        Button(
+                            onClick = { showBroadcast = true },
+                            modifier = Modifier.weight(1f).testTag("admin_broadcast_button")
+                        ) {
+                            Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pengumuman")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val text = buildString {
+                                appendLine("Yuk bergabung ke grup arisan \"${workspace.name}\" di aplikasi ArisanKita!")
+                                appendLine("Kode Undangan: ${workspace.inviteCode}")
+                                appendLine("Frekuensi: $freqText")
+                                appendLine("Jadwal: ${workspace.meetingSchedule} di ${workspace.meetingLocation}")
+                                if (workspace.nextMeetingDateMillis > 0L) {
+                                    append("Pertemuan Selanjutnya: $nextDateText")
+                                }
+                            }
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Bagikan Kode Grup"))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bagikan Kode Undangan")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenNewWorkspace,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Buat / Gabung Grup Lain (Kode / QR)")
+                    }
+                }
+            }
+        }
+
+        // Join Requests
+        if (joinRequests.isNotEmpty()) {
+            item {
+                Text(
+                    "Permintaan Bergabung (${joinRequests.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            items(joinRequests, key = { it.id }) { req ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(req.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            if (req.note.isNotBlank()) Text(req.note, style = MaterialTheme.typography.bodySmall)
+                        }
+                        IconButton(onClick = { onApproveRequest(req) }) {
+                            Icon(Icons.Outlined.Check, contentDescription = "Setujui", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = { onRejectRequest(req) }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Tolak", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Manage Dues Categories
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Jenis Iuran (${categories.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(
+                    onClick = { showAddCategory = true },
+                    modifier = Modifier.testTag("admin_add_category_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Tambah")
+                }
+            }
+        }
+        items(categories, key = { it.id }) { cat ->
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(cat.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${if (cat.customAmount) "Nominal custom" else formatRupiah(cat.defaultAmount)} • ${if (cat.mandatory) "Wajib" else "Sukarela"} • ${cat.categoryType.uppercase()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { onDeleteCategory(cat) }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus kategori")
+                    }
+                }
+            }
+        }
+
+        // Manage Custom Menus
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Menu Kustom Pengurus (${customMenus.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(
+                    onClick = { showAddMenu = true },
+                    modifier = Modifier.testTag("admin_add_menu_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Tambah Menu")
+                }
+            }
+        }
+        items(customMenus, key = { it.id }) { menu ->
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Outlined.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(menu.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(menu.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { onDeleteCustomMenu(menu) }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus menu")
+                    }
+                }
+            }
+        }
+
+        // FCM Push Notification status & topic card
+        item {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = if (notifGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (notifGranted) "Notifikasi Push (FCM) Siap" else "Izin Notifikasi Belum Aktif",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "Topik FCM Grup: $fcmTopic",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Aplikasi sudah terhubung ke Firebase Cloud Messaging dan otomatis berlangganan topik grup ini. Untuk mengirim notifikasi latar belakang saat aplikasi tertutup, kirim pesan ke topik tersebut dari Firebase Console → Messaging (atau aktifkan Cloud Functions).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cb?.setPrimaryClip(ClipData.newPlainText("Topik FCM ArisanKita", fcmTopic))
+                                Toast.makeText(context, "Topik FCM disalin!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f).testTag("copy_fcm_topic_button")
+                        ) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Salin Topik", maxLines = 1)
+                        }
+                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Button(
+                                onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                modifier = Modifier.weight(1f).testTag("enable_notif_permission_button")
+                            ) {
+                                Text("Aktifkan", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEditWorkspace) {
+        var name by remember(workspace) { mutableStateOf(workspace.name) }
+        var desc by remember(workspace) { mutableStateOf(workspace.description) }
+        var scheduleConfig by remember(workspace) { mutableStateOf(workspace.toMeetingConfig()) }
+        var location by remember(workspace) { mutableStateOf(workspace.meetingLocation) }
+        var amtText by remember(workspace) { mutableStateOf(workspace.arisanAmount.toString()) }
+        AlertDialog(
+            onDismissRequest = { showEditWorkspace = false },
+            title = { Text("Ubah Grup & Jadwal") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Nama Grup") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = desc, onValueChange = { desc = it.take(280) }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = location, onValueChange = { location = it.take(160) }, label = { Text("Lokasi Pertemuan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = amtText,
+                        onValueChange = { amtText = it.filter(Char::isDigit).take(9) },
+                        label = { Text("Nominal Iuran Arisan (Rp)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    MeetingScheduleEditor(
+                        config = scheduleConfig,
+                        onConfigChange = { scheduleConfig = it }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateSettings(name, desc, scheduleConfig, location, amtText.toLongOrNull() ?: workspace.arisanAmount)
+                        showEditWorkspace = false
+                    },
+                    enabled = name.trim().length >= 2 && scheduleConfig.scheduleLabel.isNotBlank() && location.isNotBlank()
+                ) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { showEditWorkspace = false }) { Text("Batal") } }
+        )
+    }
+
+    if (showAddCategory) {
+        var name by remember { mutableStateOf("") }
+        var isCustomAmount by remember { mutableStateOf(false) }
+        var amtText by remember { mutableStateOf("25000") }
+        var mandatory by remember { mutableStateOf(true) }
+        var type by remember { mutableStateOf("sosial") }
+        var desc by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddCategory = false },
+            title = { Text("Tambah Jenis Iuran") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Nama Iuran") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !isCustomAmount, onClick = { isCustomAmount = false }, label = { Text("Nominal Tetap") })
+                        FilterChip(selected = isCustomAmount, onClick = { isCustomAmount = true }, label = { Text("Custom / Berbeda") })
+                    }
+                    if (!isCustomAmount) {
+                        OutlinedTextField(
+                            value = amtText,
+                            onValueChange = { amtText = it.filter(Char::isDigit).take(9) },
+                            label = { Text("Nominal Default (Rp)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "Nominal diisi manual untuk setiap anggota saat pencatatan pembayaran.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("arisan" to "Arisan", "sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya").forEach { (k, label) ->
+                            FilterChip(selected = type == k, onClick = { type = k }, label = { Text(label) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Iuran Wajib?", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = mandatory, onCheckedChange = { mandatory = it })
+                    }
+                    OutlinedTextField(value = desc, onValueChange = { desc = it.take(180) }, label = { Text("Keterangan (opsional)") }, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddCategory(
+                            name,
+                            if (isCustomAmount) 0L else (amtText.toLongOrNull() ?: 0L),
+                            isCustomAmount,
+                            mandatory,
+                            type,
+                            desc
+                        )
+                        showAddCategory = false
+                    },
+                    enabled = name.isNotBlank()
+                ) { Text("Tambah") }
+            },
+            dismissButton = { TextButton(onClick = { showAddCategory = false }) { Text("Batal") } }
+        )
+    }
+
+    if (showAddMenu) {
+        var title by remember { mutableStateOf("") }
+        var subtitle by remember { mutableStateOf("") }
+        var content by remember { mutableStateOf("") }
+        var menuType by remember { mutableStateOf("info") }
+        var iconKey by remember { mutableStateOf("info") }
+        AlertDialog(
+            onDismissRequest = { showAddMenu = false },
+            title = { Text("Tambah Menu Baru Pengurus") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it.take(60) }, label = { Text("Judul Menu (mis. Jadwal Tuan Rumah)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = subtitle, onValueChange = { subtitle = it.take(140) }, label = { Text("Subjudul Singkat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("info" to "Info", "jadwal" to "Jadwal", "aturan" to "Aturan", "keuangan" to "Keuangan", "kegiatan" to "Kegiatan").forEach { (k, label) ->
+                            FilterChip(
+                                selected = menuType == k,
+                                onClick = {
+                                    menuType = k
+                                    iconKey = when (k) {
+                                        "jadwal" -> "event"
+                                        "aturan" -> "rule"
+                                        "keuangan" -> "finance"
+                                        "kegiatan" -> "announcement"
+                                        else -> "info"
+                                    }
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = content, onValueChange = { content = it.take(1500) }, label = { Text("Isi Informasi Lengkap") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddCustomMenu(title, subtitle, content, iconKey, menuType)
+                        showAddMenu = false
+                    },
+                    enabled = title.isNotBlank() && subtitle.isNotBlank() && content.isNotBlank()
+                ) { Text("Tambah Menu") }
+            },
+            dismissButton = { TextButton(onClick = { showAddMenu = false }) { Text("Batal") } }
+        )
+    }
+
+    if (showBroadcast) {
+        var title by remember { mutableStateOf("") }
+        var body by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showBroadcast = false },
+            title = { Text("Kirim Pengumuman Penting") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it.take(120) }, label = { Text("Judul") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = body, onValueChange = { body = it.take(1000) }, label = { Text("Pesan untuk seluruh anggota") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onBroadcastAnnouncement(title, body, "penting")
+                        LocalNotificationHelper.showAnnouncementNotification(context, title, body)
+                        showBroadcast = false
+                    },
+                    enabled = title.isNotBlank() && body.isNotBlank()
+                ) { Text("Kirim Sekarang") }
+            },
+            dismissButton = { TextButton(onClick = { showBroadcast = false }) { Text("Batal") } }
+        )
+    }
+
+    if (showQrDialog) {
+        GroupQrDialog(
+            workspace = workspace,
+            onDismiss = { showQrDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun AdminKpiCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 1.dp,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(2.dp))
+            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}

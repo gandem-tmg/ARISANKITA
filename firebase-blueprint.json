@@ -1,0 +1,318 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna terisolasi (PII) untuk peran anggota atau pengurus.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["pengurus", "anggota"] },
+        "activeWorkspaceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Daftar administrator global terverifikasi.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "createdAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Indeks kode undangan grup arisan untuk lookup tunggal tanpa daftar publik.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "workspaceName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "workspaceName", "ownerId", "active", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Grup arisan dan pertemuan rutin dengan daftar anggota UID terbatas (<= 100).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "meetingSchedule": { "type": "string" },
+        "meetingLocation": { "type": "string" },
+        "arisanAmount": { "type": "integer" },
+        "currentRound": { "type": "integer" },
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "inviteCode", "meetingSchedule", "meetingLocation", "arisanAmount", "currentRound", "ownerId", "ownerName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Permintaan bergabung anggota baru ke grup arisan.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ownerId", "displayName", "status", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Data anggota dalam daftar arisan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "contactLabel": { "type": "string" },
+        "role": { "type": "string", "enum": ["pengurus", "anggota"] },
+        "slotNumber": { "type": "integer" },
+        "winCount": { "type": "integer" },
+        "wonCurrentCycle": { "type": "boolean" },
+        "linkedUid": { "type": "string" },
+        "lastWonRound": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "name", "role", "slotNumber", "winCount", "wonCurrentCycle", "createdAt", "updatedAt"]
+    },
+    "DuesCategory": {
+      "title": "DuesCategory",
+      "description": "Kategori iuran (Arisan, Dana Sosial, Dana Kas, atau iuran wajib kustom).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "defaultAmount": { "type": "integer" },
+        "mandatory": { "type": "boolean" },
+        "categoryType": { "type": "string", "enum": ["arisan", "sosial", "kas", "lainnya"] },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "name", "defaultAmount", "mandatory", "categoryType", "createdAt", "updatedAt"]
+    },
+    "DuesPayment": {
+      "title": "DuesPayment",
+      "description": "Catatan pembayaran iuran per anggota dan kategori.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "period": { "type": "string" },
+        "amount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["lunas", "belum"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "memberId", "memberName", "categoryId", "categoryName", "period", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Catatan buku besar pemasukan dan pengeluaran yang transparan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "txType": { "type": "string", "enum": ["pemasukan", "pengeluaran"] },
+        "categoryName": { "type": "string" },
+        "description": { "type": "string" },
+        "amount": { "type": "integer" },
+        "recordedByName": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "txType", "categoryName", "description", "amount", "recordedByName", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "DrawRecord": {
+      "title": "DrawRecord",
+      "description": "Riwayat hasil kocokan undian arisan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "roundNumber": { "type": "integer" },
+        "winnerMemberId": { "type": "string" },
+        "winnerName": { "type": "string" },
+        "prizeAmount": { "type": "integer" },
+        "dateLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "roundNumber", "winnerMemberId", "winnerName", "prizeAmount", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Pengumuman penting dan jadwal pertemuan rutin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "priority": { "type": "string", "enum": ["penting", "info"] },
+        "authorName": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "title", "body", "priority", "authorName", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "GalleryItem": {
+      "title": "GalleryItem",
+      "description": "Dokumentasi foto kegiatan arisan dan pertemuan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "presetKey": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "title", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "CustomMenu": {
+      "title": "CustomMenu",
+      "description": "Menu informasi tambahan yang dibuat pengurus dari dashboard admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "content": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "menuType": { "type": "string", "enum": ["info", "jadwal", "aturan", "keuangan", "kegiatan"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "title", "subtitle", "content", "iconKey", "menuType", "createdAt", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Percakapan langsung antara satu anggota dan pengurus.",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "unreadForAdmin": { "type": "integer" },
+        "unreadForMember": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "ownerId", "memberName", "unreadForAdmin", "unreadForMember", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Pesan dalam percakapan langsung anggota dan pengurus.",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["pengurus", "anggota"] },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUid", "ownerId", "senderUid", "senderName", "senderRole", "text", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil privat pengguna."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Daftar admin global."
+    },
+    "/invite_codes/{code}": {
+      "schema": { "$ref": "#/entities/InviteCode" },
+      "description": "Lookup kode undangan grup."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Grup arisan."
+    },
+    "/workspaces/{workspaceId}/join_requests/{reqUid}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Permintaan bergabung anggota."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Daftar anggota arisan."
+    },
+    "/workspaces/{workspaceId}/dues_categories/{catId}": {
+      "schema": { "$ref": "#/entities/DuesCategory" },
+      "description": "Kategori iuran."
+    },
+    "/workspaces/{workspaceId}/dues_payments/{payId}": {
+      "schema": { "$ref": "#/entities/DuesPayment" },
+      "description": "Catatan pembayaran iuran."
+    },
+    "/workspaces/{workspaceId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinanceTransaction" },
+      "description": "Buku besar transaksi keuangan transparan."
+    },
+    "/workspaces/{workspaceId}/draws/{drawId}": {
+      "schema": { "$ref": "#/entities/DrawRecord" },
+      "description": "Riwayat kocokan undian."
+    },
+    "/workspaces/{workspaceId}/announcements/{annId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Pengumuman penting grup."
+    },
+    "/workspaces/{workspaceId}/gallery_items/{itemId}": {
+      "schema": { "$ref": "#/entities/GalleryItem" },
+      "description": "Galeri foto dokumentasi kegiatan."
+    },
+    "/workspaces/{workspaceId}/custom_menus/{menuId}": {
+      "schema": { "$ref": "#/entities/CustomMenu" },
+      "description": "Menu tambahan buatan pengurus."
+    },
+    "/workspaces/{workspaceId}/chat_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Daftar percakapan anggota dan pengurus."
+    },
+    "/workspaces/{workspaceId}/chat_threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Pesan dalam thread chat."
+    }
+  }
+}
