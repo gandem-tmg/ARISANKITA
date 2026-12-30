@@ -27,87 +27,92 @@ val JetBrainsMono = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
 
-val AppTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        letterSpacing = 0.1.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = DmSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = DmSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 19.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = DmSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = PlusJakartaSans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
-        lineHeight = 14.sp
-    ),
-)
+fun buildAppTypography(scale: Float = 1.0f): Typography {
+    val compactScale = 1f + (scale - 1f) * 0.6f
+    return Typography(
+        displaySmall = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Bold,
+            fontSize = (34f * scale).sp,
+            lineHeight = (40f * scale).sp,
+            letterSpacing = (-0.5).sp
+        ),
+        headlineLarge = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Bold,
+            fontSize = (28f * scale).sp,
+            lineHeight = (34f * scale).sp,
+            letterSpacing = (-0.25).sp
+        ),
+        headlineMedium = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Bold,
+            fontSize = (24f * scale).sp,
+            lineHeight = (30f * scale).sp
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (20f * scale).sp,
+            lineHeight = (26f * scale).sp
+        ),
+        titleLarge = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (20f * scale).sp,
+            lineHeight = (26f * scale).sp
+        ),
+        titleMedium = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (17f * scale).sp,
+            lineHeight = (23f * scale).sp,
+            letterSpacing = 0.1.sp
+        ),
+        titleSmall = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = (14.5f * compactScale).sp,
+            lineHeight = (19f * compactScale).sp,
+            letterSpacing = 0.1.sp
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = DmSans,
+            fontWeight = FontWeight.Normal,
+            fontSize = (17f * scale).sp,
+            lineHeight = (25f * scale).sp
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = DmSans,
+            fontWeight = FontWeight.Normal,
+            fontSize = (15.5f * scale).sp,
+            lineHeight = (22f * scale).sp
+        ),
+        bodySmall = TextStyle(
+            fontFamily = DmSans,
+            fontWeight = FontWeight.Normal,
+            fontSize = (14f * scale).sp,
+            lineHeight = (19f * scale).sp
+        ),
+        labelLarge = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (15f * scale).sp,
+            lineHeight = (21f * scale).sp
+        ),
+        labelMedium = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = (13f * compactScale).sp,
+            lineHeight = (17f * compactScale).sp
+        ),
+        labelSmall = TextStyle(
+            fontFamily = PlusJakartaSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = (12f * compactScale).sp,
+            lineHeight = (16f * compactScale).sp
+        ),
+    )
+}
+
+val AppTypography = buildAppTypography()

@@ -5,12 +5,16 @@ on:
     branches:
       - main
       - master
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 jobs:
   build-apk:
     name: Build Debug APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -65,7 +69,6 @@ jobs:
             echo "PERINGATAN: debug.keystore.base64 tidak ditemukan; dibuat keystore baru." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
           SHA1_COLON=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/ {print $2}')
-          SHA1_HEX=$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
           {
             echo "### Info Signing Keystore APK"
             echo "- SHA-1 APK: \`$SHA1_COLON\`"
@@ -98,9 +101,25 @@ jobs:
           else
             {
               echo "- Status SHA-1 vs google-services.json: **TIDAK COCOK** (Login Google akan ditolak!)"
-              echo "- Tambahkan SHA-1 di atas ke Firebase Console > Project Settings > Your apps > Add fingerprint, atau isi secret \`DEBUG_KEYSTORE_BASE64\` dari file \`debug.keystore.base64\`."
+              echo "- Tambahkan SHA-1 di atas ke Firebase Console > Project Settings > Your apps > Add fingerprint, atau isi secret \`DEBUG_KEYSTORE_BASE64\`."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Determine release version
+        id: version
+        run: |
+          BUILD_CODE="${GITHUB_RUN_NUMBER:-1}"
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            VER_NAME="${GITHUB_REF_NAME#v}"
+            TAG_NAME="${GITHUB_REF_NAME}"
+          else
+            VER_NAME="1.0.${BUILD_CODE}"
+            TAG_NAME="v${VER_NAME}"
+          fi
+          echo "code=${BUILD_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "- Versi APK: **v${VER_NAME} (Build ${BUILD_CODE})**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Debug APK
         run: |
@@ -110,6 +129,8 @@ jobs:
             --no-daemon \
             --no-configuration-cache \
             --stacktrace \
+            -PappVersionCode="${{ steps.version.outputs.code }}" \
+            -PappVersionName="${{ steps.version.outputs.name }}" \
             -Dorg.gradle.workers.max=2 \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             2>&1 | tee gradle-build.log
@@ -134,3 +155,19 @@ jobs:
           name: ArisanKita-APK
           path: release-apk/ArisanKita.apk
           retention-days: 30
+
+      - name: Publish GitHub Release for In-App Update Check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VER_NAME="${{ steps.version.outputs.name }}"
+          BUILD_CODE="${{ steps.version.outputs.code }}"
+          NOTES="Pembaruan otomatis ArisanKita v${VER_NAME} (Build ${BUILD_CODE}). Unduh ArisanKita.apk lalu instal untuk memperbarui aplikasi."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-apk/ArisanKita.apk --clobber
+          else
+            gh release create "$TAG" release-apk/ArisanKita.apk \
+              --title "ArisanKita v${VER_NAME} (Build ${BUILD_CODE})" \
+              --notes "$NOTES"
+          fi

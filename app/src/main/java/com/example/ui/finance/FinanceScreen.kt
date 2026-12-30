@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ArisanMember
 import com.example.data.DrawRecord
@@ -208,22 +209,22 @@ fun FinanceScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Laporan", maxLines = 1) }
+                    text = { Text("Laporan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Iuran", maxLines = 1) }
+                    text = { Text("Iuran", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Arisan", maxLines = 1) }
+                    text = { Text("Arisan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 )
                 Tab(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    text = { Text("Pinjaman", maxLines = 1) },
+                    text = { Text("Pinjaman", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("finance_tab_pinjaman")
                 )
             }

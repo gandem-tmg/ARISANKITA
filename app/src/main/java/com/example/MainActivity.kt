@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,8 +41,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.AppUpdateCheckResult
+import com.example.data.AppUpdateChecker
+import com.example.data.AppUpdateInfo
 import com.example.data.ArisanRepository
 import com.example.data.FcmTopicHelper
+import com.example.data.FontScaleMode
 import com.example.data.LocalNotificationHelper
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
@@ -53,9 +60,11 @@ import com.example.ui.admin.AdminDashboardScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.chat.ChatScreen
 import com.example.ui.community.CommunityScreen
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.MyLinkedMembersDialog
 import com.example.ui.components.NotificationsDialog
 import com.example.ui.components.ProfileDialog
+import com.example.ui.components.openUpdateUrlInBrowser
 import com.example.ui.components.rememberIsOnline
 import com.example.ui.draw.DrawScreen
 import com.example.ui.finance.FinanceScreen
@@ -82,6 +91,8 @@ class MainActivity : ComponentActivity() {
             }
             val themeMode by ThemePreferences.observeThemeMode(this)
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+            val fontScaleMode by ThemePreferences.observeFontScaleMode(this)
+                .collectAsStateWithLifecycle(initialValue = FontScaleMode.STANDARD)
             val darkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -100,14 +111,22 @@ class MainActivity : ComponentActivity() {
             val onSelectThemeMode: (ThemeMode) -> Unit = { mode ->
                 appScope.launch { ThemePreferences.setThemeMode(this@MainActivity, mode) }
             }
-            ArisanKitaTheme(darkTheme = darkTheme) {
+            val onSelectFontScaleMode: (FontScaleMode) -> Unit = { mode ->
+                appScope.launch { ThemePreferences.setFontScaleMode(this@MainActivity, mode) }
+            }
+            ArisanKitaTheme(
+                darkTheme = darkTheme,
+                fontScale = fontScaleMode.scale
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
                     ArisanKitaRoot(
                         themeMode = themeMode,
-                        onSelectThemeMode = onSelectThemeMode
+                        fontScaleMode = fontScaleMode,
+                        onSelectThemeMode = onSelectThemeMode,
+                        onSelectFontScaleMode = onSelectFontScaleMode,
                     )
                 }
             }
@@ -118,10 +137,26 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ArisanKitaRoot(
     themeMode: ThemeMode,
+    fontScaleMode: FontScaleMode,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectFontScaleMode: (FontScaleMode) -> Unit,
 ) {
+    val context = LocalContext.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var pendingJoinCode by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var showReleasesPageDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        when (val result = AppUpdateChecker.checkForUpdate()) {
+            is AppUpdateCheckResult.UpdateAvailable -> {
+                if (!AppUpdateChecker.isVersionSkipped(context, result.info.tagName)) {
+                    availableUpdate = result.info
+                }
+            }
+            else -> Unit
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -152,11 +187,53 @@ private fun ArisanKitaRoot(
                 currentUserEmail = email,
                 currentUserPhotoUrl = googlePhotoUrl,
                 themeMode = themeMode,
+                fontScaleMode = fontScaleMode,
                 pendingJoinCode = pendingJoinCode,
                 onClearPendingJoinCode = { pendingJoinCode = null },
                 onSelectThemeMode = onSelectThemeMode,
+                onSelectFontScaleMode = onSelectFontScaleMode,
+                onShowUpdatePrompt = { availableUpdate = it },
+                onShowReleasesFallback = { showReleasesPageDialog = true },
             )
         }
+    }
+
+    availableUpdate?.let { updateInfo ->
+        AppUpdateDialog(
+            update = updateInfo,
+            onDismiss = { availableUpdate = null },
+            onSkipVersion = {
+                AppUpdateChecker.markVersionSkipped(context, updateInfo.tagName)
+                availableUpdate = null
+            }
+        )
+    }
+
+    if (showReleasesPageDialog) {
+        AlertDialog(
+            onDismissRequest = { showReleasesPageDialog = false },
+            title = { Text("Rilis APK GitHub") },
+            text = {
+                Text(
+                    "Rilis publik terbaru belum terdeteksi otomatis (atau repositori bersifat privat). Anda dapat membuka halaman GitHub Releases langsung di browser untuk mengunduh versi terbaru."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReleasesPageDialog = false
+                        openUpdateUrlInBrowser(context, AppUpdateChecker.GITHUB_RELEASES_URL)
+                    }
+                ) {
+                    Text("Buka GitHub")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReleasesPageDialog = false }) {
+                    Text("Tutup")
+                }
+            }
+        )
     }
 }
 
@@ -167,9 +244,13 @@ private fun AuthenticatedApp(
     currentUserEmail: String,
     currentUserPhotoUrl: String,
     themeMode: ThemeMode,
+    fontScaleMode: FontScaleMode,
     pendingJoinCode: String?,
     onClearPendingJoinCode: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectFontScaleMode: (FontScaleMode) -> Unit,
+    onShowUpdatePrompt: (AppUpdateInfo) -> Unit,
+    onShowReleasesFallback: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -392,6 +473,7 @@ private fun AuthenticatedApp(
                 isOwner = isOwner,
                 isOnline = isOnline,
                 themeMode = themeMode,
+                fontScaleMode = fontScaleMode,
                 userDisplayName = effectiveDisplayName,
                 userPhotoUrl = effectivePhotoUrl,
                 googlePhotoUrl = currentUserPhotoUrl,
@@ -399,8 +481,24 @@ private fun AuthenticatedApp(
                 snackbarHostState = snackbarHostState,
                 onSelectRoute = { currentRoute = it },
                 onSelectThemeMode = onSelectThemeMode,
+                onSelectFontScaleMode = onSelectFontScaleMode,
                 onOpenNotifications = openNotifications,
                 onOpenProfile = { showProfileDialog = true },
+                onCheckUpdate = {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Memeriksa pembaruan di GitHub...")
+                        when (val res = AppUpdateChecker.checkForUpdate()) {
+                            is AppUpdateCheckResult.UpdateAvailable -> onShowUpdatePrompt(res.info)
+                            AppUpdateCheckResult.UpToDate -> {
+                                snackbarHostState.showSnackbar(
+                                    "Aplikasi sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+                                )
+                            }
+                            AppUpdateCheckResult.NoReleaseOrPrivate -> onShowReleasesFallback()
+                            is AppUpdateCheckResult.Error -> snackbarHostState.showSnackbar(res.message)
+                        }
+                    }
+                },
                 onSignOut = handleSignOut
             ) { _ ->
                 when (currentRoute) {

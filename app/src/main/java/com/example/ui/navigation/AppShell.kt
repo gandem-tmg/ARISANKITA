@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -63,6 +66,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.FontScaleMode
 import com.example.data.ThemeMode
 import com.example.ui.components.GroupIcon
 import com.example.ui.components.SyncStatusPill
@@ -92,6 +97,7 @@ fun AppShell(
     isOwner: Boolean,
     isOnline: Boolean,
     themeMode: ThemeMode,
+    fontScaleMode: FontScaleMode = FontScaleMode.STANDARD,
     userDisplayName: String,
     userPhotoUrl: String,
     googlePhotoUrl: String,
@@ -99,8 +105,10 @@ fun AppShell(
     snackbarHostState: SnackbarHostState,
     onSelectRoute: (AppRoute) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectFontScaleMode: (FontScaleMode) -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenProfile: () -> Unit,
+    onCheckUpdate: () -> Unit = {},
     onSignOut: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
@@ -252,6 +260,29 @@ fun AppShell(
                                     )
                                 }
                                 HorizontalDivider()
+                                FontScaleMode.entries.forEach { scaleMode ->
+                                    DropdownMenuItem(
+                                        text = { Text(scaleMode.label) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.FormatSize, contentDescription = null)
+                                        },
+                                        trailingIcon = {
+                                            if (fontScaleMode == scaleMode) {
+                                                Icon(
+                                                    Icons.Outlined.Check,
+                                                    contentDescription = "Aktif",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectFontScaleMode(scaleMode)
+                                            showMenu = false
+                                        },
+                                        modifier = Modifier.testTag("font_scale_option_${scaleMode.storageKey}")
+                                    )
+                                }
+                                HorizontalDivider()
                                 if (isOwner) {
                                     DropdownMenuItem(
                                         text = { Text("Dashboard Pengurus") },
@@ -263,6 +294,24 @@ fun AppShell(
                                         modifier = Modifier.testTag("topbar_admin_button")
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text("Cek Pembaruan")
+                                            Text(
+                                                text = "Versi ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onCheckUpdate()
+                                    },
+                                    modifier = Modifier.testTag("topbar_check_update_menu_item")
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Keluar Akun") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null) },
@@ -291,7 +340,14 @@ fun AppShell(
                                         contentDescription = tab.label
                                     )
                                 },
-                                label = { Text(tab.label, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
                             )
                         }

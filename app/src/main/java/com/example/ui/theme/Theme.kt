@@ -7,34 +7,40 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
     primary = EmeraldDeep,
-    onPrimary = PureWhite,
+    onPrimary = SoftOffWhite,
     primaryContainer = SoftMint,
-    onPrimaryContainer = EmeraldDark,
+    onPrimaryContainer = Color(0xFF0C4231),
     secondary = WarmGold,
-    onSecondary = PureWhite,
+    onSecondary = SoftOffWhite,
     secondaryContainer = WarmApricot,
-    onSecondaryContainer = Color(0xFF5A3306),
+    onSecondaryContainer = Color(0xFF54330C),
     tertiary = Terracotta,
-    onTertiary = PureWhite,
+    onTertiary = SoftOffWhite,
     tertiaryContainer = SoftCoral,
-    onTertiaryContainer = Color(0xFF5A1E0F),
+    onTertiaryContainer = Color(0xFF572215),
     background = IvoryBackground,
     onBackground = InkDark,
-    surface = PureWhite,
+    surface = SoftPaperSurface,
     onSurface = InkDark,
     surfaceVariant = CreamSurfaceVariant,
     onSurfaceVariant = InkMuted,
+    surfaceContainerLowest = SoftPaperSurface,
+    surfaceContainerLow = Color(0xFFEEF0EA),
+    surfaceContainer = Color(0xFFE7EAE3),
+    surfaceContainerHigh = Color(0xFFE0E4DC),
+    surfaceContainerHighest = Color(0xFFD9DED5),
     outline = WarmOutline,
-    outlineVariant = Color(0xFFE6E1D7),
-    error = Color(0xFFBA1A1A),
-    onError = PureWhite,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002),
+    outlineVariant = Color(0xFFD4DAD0),
+    error = Color(0xFFB3261E),
+    onError = SoftOffWhite,
+    errorContainer = Color(0xFFF2D4D1),
+    onErrorContainer = Color(0xFF4A120E),
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -70,12 +76,14 @@ val AppShapes = Shapes(
 @Composable
 fun ArisanKitaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    fontScale: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val typography = remember(fontScale) { buildAppTypography(fontScale) }
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = AppTypography,
+        typography = typography,
         shapes = AppShapes,
         content = content
     )
