@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.ArisanMember
+import com.example.data.DrawRecord
 import com.example.data.DuesCategory
 import com.example.data.DuesPayment
 import com.example.data.FinanceTransaction
@@ -70,6 +71,8 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FinanceSummaryChartCard
 import com.example.ui.components.currentPeriodLabel
 import com.example.ui.components.formatRupiah
+import com.example.ui.components.scrollReveal
+import com.example.ui.components.treasurersForCategory
 import com.example.ui.theme.JetBrainsMono
 
 @Composable
@@ -80,7 +83,11 @@ fun FinanceScreen(
     categories: List<DuesCategory>,
     payments: List<DuesPayment>,
     transactions: List<FinanceTransaction>,
+    draws: List<DrawRecord>,
     onAddExpense: (categoryName: String, description: String, amount: Long) -> Unit,
+    onUpdateArisanAmount: (newAmount: Long, arisanCategoryId: String?) -> Unit,
+    onMarkDrawReceived: (draw: DrawRecord, received: Boolean, amount: Long, note: String) -> Unit,
+    onNavigateDraw: () -> Unit,
     onRecordPayment: (
         member: ArisanMember,
         category: DuesCategory,
@@ -145,21 +152,23 @@ fun FinanceScreen(
             }
     }
 
+    val arisanCategory = remember(categories) {
+        categories.firstOrNull { it.categoryType == "arisan" }
+    }
+    val nonArisanCategories = remember(categories) {
+        categories.filter { it.categoryType != "arisan" }
+    }
     val reportPeriodLabel = if (showAllPeriods) "Semua Periode" else activePeriod.label
     val currentPeriod = remember { currentPeriodLabel() }
-    var selectedCategoryId by remember(categories) {
-        mutableStateOf(categories.firstOrNull()?.id)
+    var selectedCategoryId by remember(nonArisanCategories) {
+        mutableStateOf(nonArisanCategories.firstOrNull()?.id)
     }
-    val activeCategory = categories.firstOrNull { it.id == selectedCategoryId } ?: categories.firstOrNull()
-    val isArisanCategory = activeCategory?.categoryType == "arisan"
-    val categoryMembers = remember(members, isArisanCategory) {
-        if (isArisanCategory) members.filter { it.joinArisan } else members
-    }
-    val excludedNonArisanCount = members.size - categoryMembers.size
+    val activeCategory = nonArisanCategories.firstOrNull { it.id == selectedCategoryId } ?: nonArisanCategories.firstOrNull()
+    val categoryMembers = members
 
     Scaffold(
         floatingActionButton = {
-            if (isOwner) {
+            if (isOwner && selectedTab != 2) {
                 FloatingActionButton(
                     onClick = {
                         if (selectedTab == 0) showAddTxDialog = true else showAddCatDialog = true
@@ -185,12 +194,17 @@ fun FinanceScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Laporan Transparan") }
+                    text = { Text("Laporan", maxLines = 1) }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Catatan Iuran") }
+                    text = { Text("Iuran", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Arisan", maxLines = 1) }
                 )
             }
 
@@ -201,16 +215,18 @@ fun FinanceScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        ReportPeriodSelectorCard(
-                            workspace = workspace,
-                            activePeriod = activePeriod,
-                            showAll = showAllPeriods,
-                            onSelectShowAll = { showAllPeriods = it },
-                            onPeriodChange = {
-                                activePeriod = it
-                                showAllPeriods = false
-                            }
-                        )
+                        Box(modifier = Modifier.scrollReveal(index = 0)) {
+                            ReportPeriodSelectorCard(
+                                workspace = workspace,
+                                activePeriod = activePeriod,
+                                showAll = showAllPeriods,
+                                onSelectShowAll = { showAllPeriods = it },
+                                onPeriodChange = {
+                                    activePeriod = it
+                                    showAllPeriods = false
+                                }
+                            )
+                        }
                     }
                     item {
                         FinanceSummaryChartCard(
@@ -276,13 +292,13 @@ fun FinanceScreen(
                             }
                         }
                     } else {
-                        items(filteredTransactions, key = { it.id }) { tx ->
+                        itemsIndexed(filteredTransactions, key = { _, tx -> tx.id }) { idx, tx ->
                             val isIncome = tx.txType == "pemasukan"
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(16.dp),
                                 tonalElevation = 1.dp,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(14.dp),
@@ -326,8 +342,8 @@ fun FinanceScreen(
                         }
                     }
                 }
-            } else {
-                // Tab 1: Catatan Iuran per Kategori (Arisan, Dana Sosial, Dana Kas, dll.)
+            } else if (selectedTab == 1) {
+                // Tab 1: Catatan Iuran Non-Arisan (Dana Sosial, Dana Kas, Kotak Infaq, dll.)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 88.dp),
@@ -340,7 +356,7 @@ fun FinanceScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            categories.forEach { cat ->
+                            nonArisanCategories.forEach { cat ->
                                 FilterChip(
                                     selected = cat.id == activeCategory?.id,
                                     onClick = { selectedCategoryId = cat.id },
@@ -354,7 +370,7 @@ fun FinanceScreen(
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                 shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Text(
@@ -371,8 +387,9 @@ fun FinanceScreen(
                                             } else {
                                                 append("Nominal: ${formatRupiah(activeCategory.defaultAmount)}")
                                             }
-                                            if (isArisanCategory && excludedNonArisanCount > 0) {
-                                                append("\nKhusus peserta arisan (${categoryMembers.size} orang • $excludedNonArisanCount anggota hanya iuran)")
+                                            val catTreasurers = treasurersForCategory(members, activeCategory.id)
+                                            if (catTreasurers.isNotEmpty()) {
+                                                append("\nBendahara: ${catTreasurers.joinToString(", ") { it.name }}")
                                             }
                                             if (activeCategory.description.isNotBlank()) {
                                                 append("\n${activeCategory.description}")
@@ -388,14 +405,12 @@ fun FinanceScreen(
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Outlined.AccountBalanceWallet,
-                                    title = if (isArisanCategory && members.isNotEmpty()) "Belum Ada Peserta Arisan" else "Belum Ada Anggota",
-                                    subtitle = if (isArisanCategory && members.isNotEmpty())
-                                        "Aktifkan opsi \"Ikut Arisan\" pada anggota yang mengikuti kategori arisan ini."
-                                    else "Tambahkan anggota terlebih dahulu untuk mulai mencatat status pembayaran iuran."
+                                    title = "Belum Ada Anggota",
+                                    subtitle = "Tambahkan anggota terlebih dahulu untuk mulai mencatat status pembayaran iuran."
                                 )
                             }
                         } else {
-                            items(categoryMembers, key = { it.id }) { member ->
+                            itemsIndexed(categoryMembers, key = { _, member -> member.id }) { idx, member ->
                                 val payment = payments.firstOrNull {
                                     it.memberId == member.id && it.categoryId == activeCategory.id
                                 }
@@ -404,7 +419,7 @@ fun FinanceScreen(
                                     color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(16.dp),
                                     tonalElevation = 1.dp,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(14.dp),
@@ -478,18 +493,42 @@ fun FinanceScreen(
                         item {
                             EmptyStateCard(
                                 icon = Icons.Outlined.AccountBalanceWallet,
-                                title = "Belum Ada Kategori Iuran",
-                                subtitle = "Pengurus dapat menambahkan kategori seperti Iuran Arisan, Dana Sosial, Dana Kas, dan lainnya."
+                                title = "Belum Ada Kategori Iuran Non-Arisan",
+                                subtitle = "Tambahkan kategori seperti Dana Sosial, Dana Kas, atau Kotak Infaq. Setoran arisan dikelola di tab Arisan."
                             )
                         }
                     }
                 }
+            } else {
+                // Tab 2: Catatan Arisan (terpisah dari Laporan Transparan)
+                ArisanNotesTab(
+                    workspace = workspace,
+                    isOwner = isOwner,
+                    members = members,
+                    arisanCategory = arisanCategory,
+                    payments = payments,
+                    draws = draws,
+                    onUpdateArisanAmount = onUpdateArisanAmount,
+                    onEnsureArisanCategory = { amount ->
+                        onAddCategory(
+                            "Iuran Arisan Utama",
+                            amount,
+                            false,
+                            true,
+                            "arisan",
+                            "Setoran rutin arisan (khusus Catatan Arisan, tidak masuk Laporan Transparan)."
+                        )
+                    },
+                    onRecordPayment = onRecordPayment,
+                    onMarkDrawReceived = onMarkDrawReceived,
+                    onNavigateDraw = onNavigateDraw,
+                )
             }
         }
     }
 
     if (showAddTxDialog) {
-        var catName by remember(categories) { mutableStateOf(categories.firstOrNull()?.name.orEmpty()) }
+        var catName by remember(nonArisanCategories) { mutableStateOf(nonArisanCategories.firstOrNull()?.name.orEmpty()) }
         var desc by remember { mutableStateOf("") }
         var amountText by remember { mutableStateOf("") }
         AlertDialog(
@@ -499,18 +538,18 @@ fun FinanceScreen(
                 @OptIn(ExperimentalLayoutApi::class)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Semua pemasukan otomatis masuk dari Catatan Iuran. Pilih kategori sesuai jenis iuran untuk mencatat pengeluaran.",
+                        text = "Pemasukan otomatis masuk dari Catatan Iuran (non-arisan). Pilih kategori untuk mencatat pengeluaran kas.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (categories.isEmpty()) {
+                    if (nonArisanCategories.isEmpty()) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Belum ada kategori di Catatan Iuran. Tambahkan jenis iuran terlebih dahulu sebelum mencatat pengeluaran.",
+                                text = "Belum ada kategori di Catatan Iuran (non-arisan). Tambahkan jenis iuran terlebih dahulu sebelum mencatat pengeluaran.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(10.dp)
@@ -527,7 +566,7 @@ fun FinanceScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            categories.forEach { cat ->
+                            nonArisanCategories.forEach { cat ->
                                 FilterChip(
                                     selected = catName == cat.name,
                                     onClick = { catName = cat.name },
@@ -561,7 +600,7 @@ fun FinanceScreen(
                         onAddExpense(catName, desc, amt)
                         showAddTxDialog = false
                     },
-                    enabled = categories.isNotEmpty() && catName.isNotBlank() && desc.isNotBlank() && amt > 0L,
+                    enabled = nonArisanCategories.isNotEmpty() && catName.isNotBlank() && desc.isNotBlank() && amt > 0L,
                     modifier = Modifier.testTag("expense_save_button")
                 ) { Text("Simpan") }
             },
@@ -637,6 +676,13 @@ fun FinanceScreen(
                                     label = { Text(label) }
                                 )
                             }
+                    }
+                    if (catType == "arisan") {
+                        Text(
+                            text = "Catatan Arisan dikelola di tab Arisan dan tidak masuk ke Laporan Transparan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
                     }
                     OutlinedTextField(
                         value = desc,

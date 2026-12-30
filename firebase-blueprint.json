@@ -164,6 +164,10 @@
         "prizeAmount": { "type": "integer" },
         "dateLabel": { "type": "string" },
         "notes": { "type": "string" },
+        "receivedByWinner": { "type": "boolean" },
+        "receivedAmount": { "type": "integer" },
+        "receivedDateLabel": { "type": "string" },
+        "receivedNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

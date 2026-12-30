@@ -28,6 +28,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.JetBrainsMono
 
@@ -47,6 +52,17 @@ fun FinanceSummaryChartCard(
     val balance = totalIncome - totalExpense
     val totalForRing = (totalIncome + totalExpense).coerceAtLeast(1L)
     val incomeSweep = (totalIncome.toFloat() / totalForRing.toFloat()) * 360f
+    val targetPercent = if (totalIncome == 0L && totalExpense == 0L) 0
+    else ((totalIncome.toDouble() / totalForRing) * 100).toInt()
+    val chartProgress = remember { Animatable(0f) }
+    LaunchedEffect(totalIncome, totalExpense, categorySlices.size) {
+        chartProgress.snapTo(0f)
+        chartProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing)
+        )
+    }
+
     val incomeColor = MaterialTheme.colorScheme.primary
     val expenseColor = MaterialTheme.colorScheme.tertiary
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -55,7 +71,7 @@ fun FinanceSummaryChartCard(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 1.dp,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().scrollReveal(index = 0)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -68,6 +84,7 @@ fun FinanceSummaryChartCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.size(116.dp)) {
+                        val p = chartProgress.value
                         val strokeWidth = 14.dp.toPx()
                         val inset = strokeWidth / 2f
                         val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
@@ -84,7 +101,7 @@ fun FinanceSummaryChartCard(
                             drawArc(
                                 color = incomeColor,
                                 startAngle = -90f,
-                                sweepAngle = incomeSweep,
+                                sweepAngle = incomeSweep * p,
                                 useCenter = false,
                                 topLeft = Offset(inset, inset),
                                 size = arcSize,
@@ -94,8 +111,8 @@ fun FinanceSummaryChartCard(
                         if (totalExpense > 0L) {
                             drawArc(
                                 color = expenseColor,
-                                startAngle = -90f + incomeSweep,
-                                sweepAngle = (360f - incomeSweep).coerceAtLeast(4f),
+                                startAngle = -90f + incomeSweep * p,
+                                sweepAngle = (360f - incomeSweep).coerceAtLeast(4f) * p,
                                 useCenter = false,
                                 topLeft = Offset(inset, inset),
                                 size = arcSize,
@@ -109,9 +126,9 @@ fun FinanceSummaryChartCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = if (totalIncome == 0L && totalExpense == 0L) "0%"
-                            else "${((totalIncome.toDouble() / totalForRing) * 100).toInt()}%",
+                        AnimatedCountText(
+                            count = targetPercent,
+                            suffix = "%",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = incomeColor
@@ -128,8 +145,8 @@ fun FinanceSummaryChartCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = formatRupiah(balance),
+                    AnimatedRupiahText(
+                        amount = balance,
                         style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
                         fontWeight = FontWeight.Bold,
                         color = if (balance >= 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
@@ -139,8 +156,9 @@ fun FinanceSummaryChartCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(incomeColor))
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Masuk: ${formatRupiah(totalIncome)}",
+                        AnimatedRupiahText(
+                            amount = totalIncome,
+                            prefix = "Masuk: ",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -150,8 +168,9 @@ fun FinanceSummaryChartCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(expenseColor))
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Keluar: ${formatRupiah(totalExpense)}",
+                        AnimatedRupiahText(
+                            amount = totalExpense,
+                            prefix = "Keluar: ",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -186,8 +205,8 @@ fun FinanceSummaryChartCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = formatRupiah(slice.amount),
+                                AnimatedRupiahText(
+                                    amount = slice.amount,
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -202,7 +221,7 @@ fun FinanceSummaryChartCard(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(ratio)
+                                        .fillMaxWidth((ratio * chartProgress.value).coerceIn(0.02f, 1f))
                                         .height(7.dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(slice.color)

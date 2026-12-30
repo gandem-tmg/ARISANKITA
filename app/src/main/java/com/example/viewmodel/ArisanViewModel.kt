@@ -13,7 +13,6 @@ import com.example.data.DrawRecord
 import com.example.data.DuesCategory
 import com.example.data.DuesPayment
 import com.example.data.FinanceTransaction
-import com.example.data.GalleryItem
 import com.example.data.JoinRequest
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -161,11 +160,6 @@ class ArisanViewModel(
                     list
                 }
         }.toUiState("AnnVM", "Gagal memuat pengumuman.")
-
-    val galleryItems: StateFlow<UiState<List<GalleryItem>>> =
-        observeForActiveWorkspace("GalleryVM", "Gagal memuat galeri foto.") { ws ->
-            repository.observeGallery(ws.id, currentUserId)
-        }
 
     val customMenus: StateFlow<UiState<List<CustomMenu>>> =
         observeForActiveWorkspace("MenusVM", "Gagal memuat menu tambahan.") { ws ->
@@ -356,23 +350,50 @@ class ArisanViewModel(
         }
     }
 
-    fun addMember(name: String, contactLabel: String, role: String, slotNumber: Long, joinArisan: Boolean = true) {
+    fun addMember(
+        name: String,
+        contactLabel: String,
+        role: String,
+        slotNumber: Long,
+        joinArisan: Boolean = true,
+        committeeRole: String = "",
+        treasurerCategoryIds: List<String> = emptyList(),
+    ) {
         val ws = activeWorkspace.value ?: return
         runMutation(
-            if (joinArisan) "Anggota arisan ditambahkan."
+            if (joinArisan) "Anggota ditambahkan."
             else "Anggota (hanya iuran) ditambahkan."
         ) {
-            repository.addMember(ws, name, contactLabel, role, slotNumber, joinArisan)
+            repository.addMember(
+                workspace = ws,
+                name = name,
+                contactLabel = contactLabel,
+                role = role,
+                slotNumber = slotNumber,
+                joinArisan = joinArisan,
+                committeeRole = committeeRole,
+                treasurerCategoryIds = treasurerCategoryIds,
+            )
         }
     }
 
-    fun updateMemberJoinArisan(member: ArisanMember, joinArisan: Boolean) {
+    fun updateMemberSettings(
+        member: ArisanMember,
+        joinArisan: Boolean,
+        role: String,
+        committeeRole: String,
+        treasurerCategoryIds: List<String>,
+    ) {
         val ws = activeWorkspace.value ?: return
-        runMutation(
-            if (joinArisan) "${member.name} sekarang ikut arisan & iuran."
-            else "${member.name} diubah ke hanya iuran (tidak ikut arisan)."
-        ) {
-            repository.updateMemberJoinArisan(ws.id, member.id, joinArisan)
+        runMutation("Pengaturan anggota ${member.name} diperbarui.") {
+            repository.updateMemberSettings(
+                workspaceId = ws.id,
+                memberId = member.id,
+                joinArisan = joinArisan,
+                role = role,
+                committeeRole = committeeRole,
+                treasurerCategoryIds = treasurerCategoryIds,
+            )
         }
     }
 
@@ -394,6 +415,23 @@ class ArisanViewModel(
         val ws = activeWorkspace.value ?: return
         runMutation("Siklus arisan baru dimulai! Semua anggota siap dikocok kembali.") {
             repository.resetArisanCycle(ws, memberList)
+        }
+    }
+
+    fun markDrawReceived(draw: DrawRecord, received: Boolean, amount: Long, note: String) {
+        val ws = activeWorkspace.value ?: return
+        runMutation(
+            if (received) "Status diperbarui: sudah diterima oleh ${draw.winnerName}."
+            else "Status penerimaan ${draw.winnerName} dikembalikan ke belum diterima."
+        ) {
+            repository.markDrawReceived(ws.id, draw.id, received, amount, note)
+        }
+    }
+
+    fun updateArisanAmount(newAmount: Long, arisanCategoryId: String?) {
+        val ws = activeWorkspace.value ?: return
+        runMutation("Nominal arisan berhasil diperbarui.") {
+            repository.updateArisanAmount(ws.id, newAmount, arisanCategoryId)
         }
     }
 
@@ -422,9 +460,14 @@ class ArisanViewModel(
     ) {
         val ws = activeWorkspace.value ?: return
         val currentTxs = (transactions.value as? UiState.Success)?.data.orEmpty()
+        val isArisan = category.categoryType == "arisan"
         runMutation(
-            if (status == "lunas") "Pembayaran lunas tercatat & masuk laporan transparan!"
-            else "Iuran diubah ke belum lunas & dihapus dari laporan transparan."
+            when {
+                isArisan && status == "lunas" -> "Setoran arisan lunas tercatat (khusus Catatan Arisan)."
+                isArisan -> "Setoran arisan diubah ke belum bayar."
+                status == "lunas" -> "Pembayaran lunas tercatat & masuk laporan transparan!"
+                else -> "Iuran diubah ke belum lunas & dihapus dari laporan transparan."
+            }
         ) {
             repository.recordDuesPayment(
                 workspace = ws,
@@ -458,9 +501,19 @@ class ArisanViewModel(
         val catsState = duesCategories.value as? UiState.Success ?: return
         val txsState = transactions.value as? UiState.Success ?: return
         if (catsState.data.isEmpty()) return
-        val validKeys = catsState.data.map { it.name.trim().lowercase(java.util.Locale.ROOT) }.toSet()
+        val nonArisanKeys = catsState.data
+            .filter { it.categoryType != "arisan" }
+            .map { it.name.trim().lowercase(java.util.Locale.ROOT) }
+            .toSet()
+        val arisanKeys = catsState.data
+            .filter { it.categoryType == "arisan" }
+            .map { it.name.trim().lowercase(java.util.Locale.ROOT) }
+            .toSet()
         val mismatchedIds = txsState.data
-            .filter { it.categoryName.trim().lowercase(java.util.Locale.ROOT) !in validKeys }
+            .filter { tx ->
+                val key = tx.categoryName.trim().lowercase(java.util.Locale.ROOT)
+                key in arisanKeys || (nonArisanKeys.isNotEmpty() && key !in nonArisanKeys)
+            }
             .map { it.id }
             .sorted()
         if (mismatchedIds.isEmpty()) return
@@ -483,13 +536,6 @@ class ArisanViewModel(
         val ws = activeWorkspace.value ?: return
         runMutation("Pengumuman dikirim ke seluruh anggota.", onSuccess = onSent) {
             repository.addAnnouncement(ws, title, body, priority, currentUserName)
-        }
-    }
-
-    fun addGalleryItem(title: String, caption: String, photoUri: String, presetKey: String) {
-        val ws = activeWorkspace.value ?: return
-        runMutation("Foto ditambahkan ke galeri.") {
-            repository.addGalleryItem(ws, title, caption, photoUri, presetKey)
         }
     }
 

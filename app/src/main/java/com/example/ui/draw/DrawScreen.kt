@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,9 +62,11 @@ import com.example.data.ArisanMember
 import com.example.data.DrawRecord
 import com.example.data.LocalNotificationHelper
 import com.example.data.Workspace
+import com.example.ui.components.AnimatedRupiahText
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.formatRupiah
+import com.example.ui.components.scrollReveal
 import com.example.ui.theme.JetBrainsMono
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -106,17 +108,61 @@ fun DrawScreen(
         Color(0xFFB36B1E),
     )
 
+    val currentHostDraw = remember(draws) {
+        draws.filter { !it.receivedByWinner }.minByOrNull { it.roundNumber } ?: draws.firstOrNull()
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (currentHostDraw != null) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (!currentHostDraw.receivedByWinner) {
+                                "TEMPAT & PENERIMA ARISAN SAAT INI • #${currentHostDraw.roundNumber}"
+                            } else {
+                                "PEMENANG TERAKHIR (SUDAH DITERIMA) • #${currentHostDraw.roundNumber}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = currentHostDraw.winnerName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = if (!currentHostDraw.receivedByWinner) {
+                                "Uang arisan pertemuan ini diterima oleh ${currentHostDraw.winnerName}. Kocokan di bawah menentukan pemenang & tempat pertemuan berikutnya."
+                            } else {
+                                "Uang arisan putaran #${currentHostDraw.roundNumber} sudah diterima. Kocok pemenang baru untuk tempat pertemuan bulan depan."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+            }
+        }
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(24.dp),
                 tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -129,8 +175,9 @@ fun DrawScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Total perolehan arisan: ${formatRupiah(prizePool)}",
+                    AnimatedRupiahText(
+                        amount = prizePool,
+                        prefix = "Total perolehan arisan: ",
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
@@ -339,12 +386,12 @@ fun DrawScreen(
                 )
             }
         } else {
-            items(draws, key = { it.id }) { draw ->
+            itemsIndexed(draws, key = { _, draw -> draw.id }) { idx, draw ->
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(16.dp),
                     tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -372,9 +419,17 @@ fun DrawScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = if (draw.receivedByWinner) "Sudah diterima" else "Belum diterima • Tempat pertemuan",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (draw.receivedByWinner) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                            )
                         }
                         Text(
-                            text = formatRupiah(draw.prizeAmount),
+                            text = formatRupiah(
+                                if (draw.receivedByWinner && draw.receivedAmount > 0L) draw.receivedAmount else draw.prizeAmount
+                            ),
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -404,7 +459,7 @@ fun DrawScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Terpilih pada kocokan Putaran #${workspace.currentRound} dengan total perolehan ${formatRupiah(prizePool)}.",
+                        text = "Terpilih pada kocokan Putaran #${workspace.currentRound} sebagai tuan rumah / tempat pertemuan berikutnya dan penerima uang arisan (perkiraan ${formatRupiah(prizePool)}).",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (isOwner) {

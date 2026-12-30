@@ -158,7 +158,7 @@ fun WorkspaceSetupScreen(
                     RoleChoiceCard(
                         icon = Icons.Outlined.GroupAdd,
                         title = "Masuk sebagai Anggota",
-                        subtitle = "Gabung ke grup arisan yang sudah ada menggunakan kode undangan atau scan QR grup dari pengurus untuk melihat jadwal, laporan keuangan, galeri, dan chat.",
+                        subtitle = "Gabung ke grup arisan yang sudah ada menggunakan kode undangan atau scan QR grup dari pengurus untuk melihat jadwal, laporan keuangan, pengumuman, dan chat.",
                         buttonLabel = "Gabung dengan Kode / QR",
                         onClick = { mode = "join" },
                         testTag = "role_member_button"
@@ -234,7 +234,7 @@ fun WorkspaceSetupScreen(
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        text = "Menambahkan contoh anggota, kategori Dana Sosial & Kas, galeri, dan tata tertib agar siap dicoba.",
+                                        text = "Menambahkan contoh anggota, kategori Dana Sosial & Kas, dan tata tertib agar siap dicoba.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

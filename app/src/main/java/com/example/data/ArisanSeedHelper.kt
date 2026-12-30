@@ -39,6 +39,7 @@ object ArisanSeedHelper {
                     "name" to name.take(80),
                     "contactLabel" to label,
                     "role" to role,
+                    "committeeRole" to if (idx == 0) "ketua" else "",
                     "slotNumber" to (idx + 1).toLong(),
                     "winCount" to 0L,
                     "wonCurrentCycle" to false,
@@ -117,9 +118,8 @@ object ArisanSeedHelper {
             )
         }
 
-        // Transparent starter transactions
+        // Transparent starter transactions (non-arisan only)
         val txs = listOf(
-            listOf("pemasukan", "Iuran Arisan Utama", "Setoran awal 3 anggota ($period)", arisanAmount * 3),
             listOf("pemasukan", "Dana Sosial", "Saldo awal dana sosial", 250_000L),
             listOf("pemasukan", "Dana Kas & Konsumsi", "Saldo kas bulan lalu", 180_000L),
             listOf("pengeluaran", "Dana Kas & Konsumsi", "Snack & minuman pertemuan rutin", 95_000L),
@@ -152,34 +152,6 @@ object ArisanSeedHelper {
                 "body" to "Jadwal pertemuan & kocokan undian bulan ini akan dilaksanakan sesuai jadwal grup. Seluruh catatan iuran dan laporan keuangan dapat dipantau secara transparan di sini.",
                 "priority" to "penting",
                 "authorName" to ownerName,
-                "dateLabel" to dateLabel,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-        )
-
-        // Starter gallery documentation using bundled drawables
-        batch.set(
-            wsRef.collection("gallery_items").document(),
-            mapOf(
-                "ownerId" to ownerId,
-                "memberUids" to memberUids,
-                "title" to "Pertemuan Rutin & Kocokan",
-                "caption" to "Suasana hangat silaturahmi sambil menikmati kue tradisional dan kocokan arisan.",
-                "presetKey" to "gallery_1",
-                "dateLabel" to dateLabel,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-        )
-        batch.set(
-            wsRef.collection("gallery_items").document(),
-            mapOf(
-                "ownerId" to ownerId,
-                "memberUids" to memberUids,
-                "title" to "Syukuran & Kebersamaan Warga",
-                "caption" to "Perayaan penutupan putaran sebelumnya dengan makan bersama di balai warga.",
-                "presetKey" to "gallery_2",
                 "dateLabel" to dateLabel,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),

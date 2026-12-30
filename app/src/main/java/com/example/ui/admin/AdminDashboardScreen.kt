@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -73,13 +73,19 @@ import com.example.data.FinanceTransaction
 import com.example.data.JoinRequest
 import com.example.data.LocalNotificationHelper
 import com.example.data.Workspace
+import com.example.ui.components.AnimatedCountText
+import com.example.ui.components.AnimatedRupiahText
+import com.example.ui.components.CommitteeRoleEditor
 import com.example.ui.components.GroupQrDialog
 import com.example.ui.components.MeetingScheduleConfig
 import com.example.ui.components.MeetingScheduleEditor
 import com.example.ui.components.formatMeetingDate
 import com.example.ui.components.formatRupiah
 import com.example.ui.components.frequencyDisplayLabel
+import com.example.ui.components.scrollReveal
 import com.example.ui.components.toMeetingConfig
+import com.example.ui.components.treasurerCategoryNames
+import com.example.ui.theme.JetBrainsMono
 
 @Composable
 fun AdminDashboardScreen(
@@ -91,6 +97,13 @@ fun AdminDashboardScreen(
     joinRequests: List<JoinRequest>,
     onUpdateSettings: (name: String, desc: String, scheduleConfig: MeetingScheduleConfig, location: String, amount: Long) -> Unit,
     onAdvanceNextMeeting: () -> Unit,
+    onUpdateMemberSettings: (
+        member: ArisanMember,
+        joinArisan: Boolean,
+        role: String,
+        committeeRole: String,
+        treasurerCategoryIds: List<String>,
+    ) -> Unit,
     onAddCategory: (name: String, amount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String) -> Unit,
     onDeleteCategory: (DuesCategory) -> Unit,
     onAddCustomMenu: (title: String, subtitle: String, content: String, iconKey: String, menuType: String) -> Unit,
@@ -110,6 +123,8 @@ fun AdminDashboardScreen(
     var showAddCategory by remember { mutableStateOf(false) }
     var showBroadcast by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showCommitteePicker by remember { mutableStateOf(false) }
+    var editingCommitteeMember by remember { mutableStateOf<ArisanMember?>(null) }
     var notifGranted by remember { mutableStateOf(LocalNotificationHelper.canPostNotifications(context)) }
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -141,10 +156,35 @@ fun AdminDashboardScreen(
 
         // KPI row
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminKpiCard("Saldo Bersih", formatRupiah(balance), Modifier.weight(1.3f))
-                AdminKpiCard("Anggota", "${members.size} org", Modifier.weight(0.85f))
-                AdminKpiCard("Menu", "${customMenus.size}", Modifier.weight(0.75f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.scrollReveal(index = 0)
+            ) {
+                AdminKpiCard(label = "Saldo Bersih", modifier = Modifier.weight(1.3f)) {
+                    AnimatedRupiahText(
+                        amount = balance,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                AdminKpiCard(label = "Anggota", modifier = Modifier.weight(0.85f)) {
+                    AnimatedCountText(
+                        count = members.size,
+                        suffix = " org",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                AdminKpiCard(label = "Menu", modifier = Modifier.weight(0.75f)) {
+                    AnimatedCountText(
+                        count = customMenus.size,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
@@ -154,7 +194,7 @@ fun AdminDashboardScreen(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(20.dp),
                 tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = 1)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(workspace.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -249,6 +289,78 @@ fun AdminDashboardScreen(
             }
         }
 
+        // Struktur Pengurus (Ketua, Sekretaris, 1+ Bendahara per jenis iuran)
+        item {
+            val ketuaList = remember(members) { members.filter { it.committeeRole == "ketua" } }
+            val sekretarisList = remember(members) { members.filter { it.committeeRole == "sekretaris" } }
+            val bendaharaList = remember(members) { members.filter { it.committeeRole == "bendahara" } }
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(20.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = 2)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Struktur Pengurus",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = { showCommitteePicker = true },
+                            enabled = members.isNotEmpty(),
+                            modifier = Modifier.testTag("admin_manage_committee_button")
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Atur")
+                        }
+                    }
+                    Text(
+                        text = "Ketua: " + if (ketuaList.isNotEmpty()) ketuaList.joinToString(", ") { it.name } else "Belum ditentukan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Sekretaris: " + if (sekretarisList.isNotEmpty()) sekretarisList.joinToString(", ") { it.name } else "Belum ditentukan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Bendahara (${bendaharaList.size} orang):",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (bendaharaList.isEmpty()) {
+                        Text(
+                            text = "• Belum ditentukan (bisa 1 orang bendahara atau lebih sesuai jenis iuran)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        bendaharaList.forEach { b ->
+                            val cats = treasurerCategoryNames(b, categories)
+                            val catLabel = if (cats.isNotEmpty()) cats.joinToString(", ") else "Belum pilih jenis iuran"
+                            Text(
+                                text = "• ${b.name} ($catLabel)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Join Requests
         if (joinRequests.isNotEmpty()) {
             item {
@@ -258,11 +370,11 @@ fun AdminDashboardScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
-            items(joinRequests, key = { it.id }) { req ->
+            itemsIndexed(joinRequests, key = { _, req -> req.id }) { idx, req ->
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -304,12 +416,12 @@ fun AdminDashboardScreen(
                 }
             }
         }
-        items(categories, key = { it.id }) { cat ->
+        itemsIndexed(categories, key = { _, cat -> cat.id }) { idx, cat ->
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(16.dp),
                 tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -353,12 +465,12 @@ fun AdminDashboardScreen(
                 }
             }
         }
-        items(customMenus, key = { it.id }) { menu ->
+        itemsIndexed(customMenus, key = { _, menu -> menu.id }) { idx, menu ->
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(16.dp),
                 tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -382,7 +494,7 @@ fun AdminDashboardScreen(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = 2)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -440,6 +552,99 @@ fun AdminDashboardScreen(
                 }
             }
         }
+    }
+
+    if (showCommitteePicker) {
+        AlertDialog(
+            onDismissRequest = { showCommitteePicker = false },
+            title = { Text("Pilih Anggota untuk Diatur") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Pilih anggota yang ingin ditetapkan sebagai Ketua, Sekretaris, atau Bendahara (bisa lebih dari satu bendahara).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    members.forEach { member ->
+                        OutlinedButton(
+                            onClick = {
+                                showCommitteePicker = false
+                                editingCommitteeMember = member
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = buildString {
+                                    append(member.name)
+                                    val roleText = when (member.committeeRole) {
+                                        "ketua" -> " • Ketua"
+                                        "sekretaris" -> " • Sekretaris"
+                                        "bendahara" -> " • Bendahara"
+                                        else -> ""
+                                    }
+                                    append(roleText)
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCommitteePicker = false }) { Text("Tutup") }
+            }
+        )
+    }
+
+    editingCommitteeMember?.let { member ->
+        var role by remember(member.id, member.role) { mutableStateOf(member.role) }
+        var committeeRole by remember(member.id, member.committeeRole) { mutableStateOf(member.committeeRole) }
+        var treasurerCatIds by remember(member.id, member.treasurerCategoryIds) {
+            mutableStateOf(member.treasurerCategoryIds)
+        }
+        AlertDialog(
+            onDismissRequest = { editingCommitteeMember = null },
+            title = { Text("Jabatan • ${member.name}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CommitteeRoleEditor(
+                        committeeRole = committeeRole,
+                        selectedCategoryIds = treasurerCatIds,
+                        categories = categories,
+                        onRoleChange = { baseRole, cRole ->
+                            role = baseRole
+                            committeeRole = cRole
+                            if (cRole != "bendahara") treasurerCatIds = emptyList()
+                        },
+                        onSelectedCategoriesChange = { treasurerCatIds = it }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateMemberSettings(
+                            member,
+                            member.joinArisan,
+                            role,
+                            committeeRole,
+                            treasurerCatIds,
+                        )
+                        editingCommitteeMember = null
+                    },
+                    modifier = Modifier.testTag("admin_save_committee_button")
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingCommitteeMember = null }) { Text("Batal") }
+            }
+        )
     }
 
     if (showEditWorkspace) {
@@ -633,7 +838,11 @@ fun AdminDashboardScreen(
 }
 
 @Composable
-private fun AdminKpiCard(label: String, value: String, modifier: Modifier = Modifier) {
+private fun AdminKpiCard(
+    label: String,
+    modifier: Modifier = Modifier,
+    valueContent: @Composable () -> Unit,
+) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
@@ -643,7 +852,7 @@ private fun AdminKpiCard(label: String, value: String, modifier: Modifier = Modi
         Column(modifier = Modifier.padding(12.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(2.dp))
-            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            valueContent()
         }
     }
 }

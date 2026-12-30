@@ -173,7 +173,7 @@ fun AuthScreen(
             Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "Kelola kocokan undian, daftar anggota, iuran arisan, dana sosial, kas, pengumuman, galeri, serta pesan pengurus — lancar offline & online.",
+                text = "Kelola kocokan undian, daftar anggota, iuran arisan, dana sosial, kas, pengumuman, serta pesan pengurus — lancar offline & online.",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

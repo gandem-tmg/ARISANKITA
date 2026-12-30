@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,8 +77,10 @@ import com.example.ui.components.MeetingScheduleEditor
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.daysUntilMeetingLabel
 import com.example.ui.components.formatMeetingDate
-import com.example.ui.components.formatRupiah
+import com.example.ui.components.AnimatedCountText
+import com.example.ui.components.AnimatedRupiahText
 import com.example.ui.components.frequencyShortBadge
+import com.example.ui.components.scrollReveal
 import com.example.ui.components.toMeetingConfig
 import com.example.ui.theme.JetBrainsMono
 
@@ -128,7 +130,7 @@ fun HomeScreen(
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     AsyncImage(
@@ -188,8 +190,8 @@ fun HomeScreen(
                             color = Color.White.copy(alpha = 0.82f)
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = formatRupiah(netBalance),
+                        AnimatedRupiahText(
+                            amount = netBalance,
                             style = MaterialTheme.typography.displaySmall.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -203,19 +205,21 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            HeroMiniStat(
+                            HeroMiniStatAnimated(
                                 label = "Anggota",
-                                value = "${members.size} org",
+                                count = members.size,
+                                suffix = " org",
                                 modifier = Modifier.weight(1f)
                             )
-                            HeroMiniStat(
+                            HeroMiniStatAnimated(
                                 label = "Belum Dapat",
-                                value = "$eligibleCount org",
+                                count = eligibleCount,
+                                suffix = " org",
                                 modifier = Modifier.weight(1f)
                             )
-                            HeroMiniStat(
+                            HeroMiniStatRupiah(
                                 label = "Iuran Arisan",
-                                value = formatRupiah(workspace.arisanAmount),
+                                amount = workspace.arisanAmount,
                                 modifier = Modifier.weight(1.35f)
                             )
                         }
@@ -240,6 +244,7 @@ fun HomeScreen(
                 tonalElevation = 1.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .scrollReveal(index = 1)
                     .clip(RoundedCornerShape(20.dp))
                     .then(if (isOwner) Modifier.clickable { showEditSchedule = true } else Modifier)
                     .testTag("home_next_meeting_card")
@@ -423,6 +428,7 @@ fun HomeScreen(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .scrollReveal(index = 2)
                         .clip(RoundedCornerShape(18.dp))
                         .clickable { onNavigateCommunity() }
                 ) {
@@ -466,13 +472,14 @@ fun HomeScreen(
 
         // Quick Actions Grid
         item {
-            Text(
-                text = "Menu Utama",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.scrollReveal(index = 3)) {
+                Text(
+                    text = "Menu Utama",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionTile(
                         icon = Icons.Outlined.Casino,
@@ -484,7 +491,7 @@ fun HomeScreen(
                     QuickActionTile(
                         icon = Icons.Outlined.AccountBalanceWallet,
                         title = "Iuran & Laporan",
-                        subtitle = "Arisan, Sosial, Kas",
+                        subtitle = "Arisan, Iuran, Laporan",
                         onClick = onNavigateFinance,
                         modifier = Modifier.weight(1f).testTag("home_finance_card")
                     )
@@ -507,9 +514,9 @@ fun HomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickActionTile(
-                        icon = Icons.Outlined.PhotoLibrary,
-                        title = "Galeri & Info",
-                        subtitle = "${announcements.size} pengumuman",
+                        icon = Icons.Outlined.Campaign,
+                        title = "Pengumuman",
+                        subtitle = "${announcements.size} info terbaru",
                         onClick = onNavigateCommunity,
                         modifier = Modifier.weight(1f)
                     )
@@ -527,6 +534,7 @@ fun HomeScreen(
                     }
                 }
             }
+            }
         }
 
         // Latest Winner Highlight
@@ -536,7 +544,7 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(18.dp),
                     tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 4)
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -568,8 +576,8 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Text(
-                            text = formatRupiah(latestDraw.prizeAmount),
+                        AnimatedRupiahText(
+                            amount = latestDraw.prizeAmount,
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -587,13 +595,14 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
-            items(customMenus, key = { it.id }) { menu ->
+            itemsIndexed(customMenus, key = { _, menu -> menu.id }) { idx, menu ->
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(16.dp),
                     tonalElevation = 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .scrollReveal(index = idx)
                         .clip(RoundedCornerShape(16.dp))
                         .clickable { selectedMenu = menu }
                 ) {
@@ -693,7 +702,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+private fun HeroMiniStatAnimated(
+    label: String,
+    count: Int,
+    suffix: String = "",
+    modifier: Modifier = Modifier,
+) {
     Surface(
         color = Color.White.copy(alpha = 0.14f),
         shape = RoundedCornerShape(14.dp),
@@ -706,9 +720,40 @@ private fun HeroMiniStat(label: String, value: String, modifier: Modifier = Modi
                 color = Color.White.copy(alpha = 0.8f),
                 maxLines = 1
             )
-            Text(
-                text = value,
+            AnimatedCountText(
+                count = count,
+                suffix = suffix,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroMiniStatRupiah(
+    label: String,
+    amount: Long,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Color.White.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.8f),
+                maxLines = 1
+            )
+            AnimatedRupiahText(
+                amount = amount,
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 1,

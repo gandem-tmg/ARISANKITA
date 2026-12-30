@@ -121,6 +121,8 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              (!('contactLabel' in data) || (data.contactLabel is string && data.contactLabel.size() <= 40)) &&
              data.role in ['pengurus', 'anggota'] &&
+             (!('committeeRole' in data) || data.committeeRole in ['', 'ketua', 'sekretaris', 'bendahara']) &&
+             (!('treasurerCategoryIds' in data) || (data.treasurerCategoryIds is list && data.treasurerCategoryIds.size() <= 30)) &&
              data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 500 &&
              data.winCount is int && data.winCount >= 0 && data.winCount <= 500 &&
              data.wonCurrentCycle is bool &&
@@ -181,6 +183,10 @@ service cloud.firestore {
              data.prizeAmount is int && data.prizeAmount >= 0 && data.prizeAmount <= 1000000000 &&
              data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+             (!('receivedByWinner' in data) || data.receivedByWinner is bool) &&
+             (!('receivedAmount' in data) || (data.receivedAmount is int && data.receivedAmount >= 0 && data.receivedAmount <= 1000000000)) &&
+             (!('receivedDateLabel' in data) || (data.receivedDateLabel is string && data.receivedDateLabel.size() <= 40)) &&
+             (!('receivedNote' in data) || (data.receivedNote is string && data.receivedNote.size() <= 200)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -390,7 +396,7 @@ service cloud.firestore {
                          isValidMember(incoming()) &&
                          (incoming().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'role', 'slotNumber', 'winCount', 'wonCurrentCycle', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'contactLabel', 'role', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'contactLabel', 'role', 'committeeRole', 'treasurerCategoryIds', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'createdAt', 'updatedAt']);
 
         allow update: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -399,7 +405,7 @@ service cloud.firestore {
                          (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'contactLabel', 'role', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'contactLabel', 'role', 'committeeRole', 'treasurerCategoryIds', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -490,7 +496,7 @@ service cloud.firestore {
                          isValidDrawRecord(incoming()) &&
                          (incoming().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().keys().hasAll(['ownerId', 'memberUids', 'roundNumber', 'winnerMemberId', 'winnerName', 'prizeAmount', 'dateLabel', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'roundNumber', 'winnerMemberId', 'winnerName', 'prizeAmount', 'dateLabel', 'notes', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'roundNumber', 'winnerMemberId', 'winnerName', 'prizeAmount', 'dateLabel', 'notes', 'receivedByWinner', 'receivedAmount', 'receivedDateLabel', 'receivedNote', 'createdAt', 'updatedAt']);
 
         allow update: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -499,7 +505,7 @@ service cloud.firestore {
                          (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'notes', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'notes', 'receivedByWinner', 'receivedAmount', 'receivedDateLabel', 'receivedNote', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(drawId) && (existing().ownerId == request.auth.uid || isAdmin());
       }

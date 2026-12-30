@@ -364,7 +364,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
             // Propagate memberUids across shared subcollections so member queries succeed offline & online
             val collections = listOf(
                 "members", "dues_categories", "dues_payments",
-                "transactions", "draws", "announcements", "gallery_items", "custom_menus"
+                "transactions", "draws", "announcements", "custom_menus"
             )
             for (col in collections) {
                 val snap = wsRef.collection(col).whereEqualTo("ownerId", uid).get().await()
@@ -468,10 +468,6 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         observeSharedCollection(workspaceId, "announcements", uid, Announcement::class.java)
             .map { list -> list.sortedByDescending { it.createdAt?.seconds ?: 0L } }
 
-    fun observeGallery(workspaceId: String, uid: String): Flow<List<GalleryItem>> =
-        observeSharedCollection(workspaceId, "gallery_items", uid, GalleryItem::class.java)
-            .map { list -> list.sortedByDescending { it.createdAt?.seconds ?: 0L } }
-
     fun observeCustomMenus(workspaceId: String, uid: String): Flow<List<CustomMenu>> =
         observeSharedCollection(workspaceId, "custom_menus", uid, CustomMenu::class.java)
             .map { list -> list.sortedBy { it.createdAt?.seconds ?: 0L } }
@@ -484,8 +480,20 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         role: String,
         slotNumber: Long,
         joinArisan: Boolean = true,
+        committeeRole: String = "",
+        treasurerCategoryIds: List<String> = emptyList(),
     ): Result<Unit> {
         val docRef = db.collection("workspaces").document(workspace.id).collection("members").document()
+        val safeCommitteeRole = when (committeeRole) {
+            "ketua", "sekretaris", "bendahara" -> committeeRole
+            else -> ""
+        }
+        val safeRole = if (safeCommitteeRole.isNotEmpty() || role == "pengurus") "pengurus" else "anggota"
+        val safeCatIds = if (safeCommitteeRole == "bendahara") {
+            treasurerCategoryIds.distinct().filter { it.isNotBlank() }.take(30)
+        } else {
+            emptyList()
+        }
         return try {
             requireUserId()
             val payload = mapOf(
@@ -493,7 +501,9 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 "memberUids" to workspace.memberUids.ifEmpty { listOf(workspace.ownerId) },
                 "name" to name.trim().take(80),
                 "contactLabel" to contactLabel.trim().take(40).ifBlank { null },
-                "role" to if (role == "pengurus") "pengurus" else "anggota",
+                "role" to safeRole,
+                "committeeRole" to safeCommitteeRole,
+                "treasurerCategoryIds" to safeCatIds,
                 "slotNumber" to slotNumber.coerceIn(1L, 500L),
                 "winCount" to 0L,
                 "wonCurrentCycle" to false,
@@ -511,17 +521,33 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun updateMemberJoinArisan(
+    suspend fun updateMemberSettings(
         workspaceId: String,
         memberId: String,
         joinArisan: Boolean,
+        role: String,
+        committeeRole: String,
+        treasurerCategoryIds: List<String>,
     ): Result<Unit> {
         val path = "workspaces/$workspaceId/members/$memberId"
+        val safeCommitteeRole = when (committeeRole) {
+            "ketua", "sekretaris", "bendahara" -> committeeRole
+            else -> ""
+        }
+        val safeRole = if (safeCommitteeRole.isNotEmpty() || role == "pengurus") "pengurus" else "anggota"
+        val safeCatIds = if (safeCommitteeRole == "bendahara") {
+            treasurerCategoryIds.distinct().filter { it.isNotBlank() }.take(30)
+        } else {
+            emptyList()
+        }
         return try {
             requireUserId()
             db.document(path).update(
                 mapOf(
                     "joinArisan" to joinArisan,
+                    "role" to safeRole,
+                    "committeeRole" to safeCommitteeRole,
+                    "treasurerCategoryIds" to safeCatIds,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -624,6 +650,8 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 "prizeAmount" to prizeAmount.coerceIn(0L, 1_000_000_000L),
                 "dateLabel" to currentDateLabel(),
                 "notes" to notes.trim().take(200).ifBlank { null },
+                "receivedByWinner" to false,
+                "receivedAmount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
@@ -641,6 +669,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 wsRef,
                 mapOf(
                     "currentRound" to (round + 1L).coerceAtMost(1000L),
+                    "nextMeetingHost" to winner.name.trim().take(100),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             )
@@ -663,6 +692,69 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 batch.update(
                     wsRef.collection("members").document(member.id),
                     mapOf("wonCurrentCycle" to false, "updatedAt" to FieldValue.serverTimestamp())
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, wsRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markDrawReceived(
+        workspaceId: String,
+        drawId: String,
+        received: Boolean,
+        receivedAmount: Long,
+        note: String,
+    ): Result<Unit> {
+        val path = "workspaces/$workspaceId/draws/$drawId"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "receivedByWinner" to received,
+                "receivedAmount" to if (received) receivedAmount.coerceIn(0L, 1_000_000_000L) else 0L,
+                "receivedDateLabel" to if (received) currentDateLabel() else "",
+                "receivedNote" to note.trim().take(200),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            db.document(path).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateArisanAmount(
+        workspaceId: String,
+        newAmount: Long,
+        arisanCategoryId: String?,
+    ): Result<Unit> {
+        val wsRef = db.collection("workspaces").document(workspaceId)
+        val safeAmount = newAmount.coerceIn(0L, 100_000_000L)
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            batch.update(
+                wsRef,
+                mapOf(
+                    "arisanAmount" to safeAmount,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            if (!arisanCategoryId.isNullOrBlank()) {
+                batch.update(
+                    wsRef.collection("dues_categories").document(arisanCategoryId),
+                    mapOf(
+                        "defaultAmount" to safeAmount,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
                 )
             }
             batch.commit().await()
@@ -767,8 +859,9 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 batch.set(payRef, payload)
             }
 
+            val isArisanCategory = category.categoryType == "arisan"
             val linkedTxRef = wsRef.collection("transactions").document(linkedTxId)
-            if (status == "lunas" && amount > 0L) {
+            if (!isArisanCategory && status == "lunas" && amount > 0L) {
                 if (hasLinkedTx) {
                     batch.update(
                         linkedTxRef,
@@ -805,7 +898,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                     batch.delete(wsRef.collection("transactions").document(legacyId))
                 }
             } else {
-                // Status is "belum" (or amount == 0): remove from transparent report automatically
+                // Status is "belum", amount == 0, or category is "arisan": keep out of transparent report
                 if (hasLinkedTx) {
                     batch.delete(linkedTxRef)
                 }
@@ -881,37 +974,6 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun addGalleryItem(
-        workspace: Workspace,
-        title: String,
-        caption: String,
-        photoUri: String,
-        presetKey: String,
-    ): Result<Unit> {
-        val docRef = db.collection("workspaces").document(workspace.id).collection("gallery_items").document()
-        return try {
-            requireUserId()
-            val payload = mapOf(
-                "ownerId" to workspace.ownerId,
-                "memberUids" to workspace.memberUids.ifEmpty { listOf(workspace.ownerId) },
-                "title" to title.trim().take(100),
-                "caption" to caption.trim().take(300).ifBlank { null },
-                "photoUri" to photoUri.trim().take(1000).ifBlank { null },
-                "presetKey" to presetKey.trim().take(40).ifBlank { null },
-                "dateLabel" to currentDateLabel(),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            ).filterValues { it != null }
-            docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

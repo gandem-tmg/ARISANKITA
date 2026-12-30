@@ -346,3 +346,53 @@ test("Chat threads and messages are private to member and pengurus", async () =>
       .get()
   );
 });
+
+test("DrawRecord receipt status can be updated by owner and blocked for member", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const ts = nowPast();
+  const drawRef = adminDb
+    .collection("workspaces")
+    .doc(WORKSPACE_ID)
+    .collection("draws")
+    .doc("draw_1");
+
+  await assertSucceeds(
+    drawRef.set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      roundNumber: 1,
+      winnerMemberId: "m_1",
+      winnerName: "Ibu Dewi",
+      prizeAmount: 500000,
+      dateLabel: "29 Des 2026",
+      receivedByWinner: false,
+      receivedAmount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    drawRef.update({
+      receivedByWinner: true,
+      receivedAmount: 500000,
+      receivedDateLabel: "29 Des 2026",
+      receivedNote: "Diterima saat pertemuan di rumah Ibu Dewi",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertFails(
+    memberDb
+      .collection("workspaces")
+      .doc(WORKSPACE_ID)
+      .collection("draws")
+      .doc("draw_1")
+      .update({
+        receivedByWinner: false,
+        updatedAt: new Date(Date.now() - 200),
+      })
+  );
+});

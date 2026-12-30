@@ -67,6 +67,8 @@ data class ArisanMember(
     val name: String = "",
     val contactLabel: String = "",
     val role: String = "anggota",
+    val committeeRole: String = "",
+    val treasurerCategoryIds: List<String> = emptyList(),
     val slotNumber: Long = 1L,
     val winCount: Long = 0L,
     val wonCurrentCycle: Boolean = false,
@@ -139,6 +141,10 @@ data class DrawRecord(
     val prizeAmount: Long = 0L,
     val dateLabel: String = "",
     val notes: String = "",
+    val receivedByWinner: Boolean = false,
+    val receivedAmount: Long = 0L,
+    val receivedDateLabel: String = "",
+    val receivedNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -153,21 +159,6 @@ data class Announcement(
     val body: String = "",
     val priority: String = "info",
     val authorName: String = "",
-    val dateLabel: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-)
-
-@Keep
-@IgnoreExtraProperties
-data class GalleryItem(
-    @DocumentId val id: String = "",
-    val ownerId: String = "",
-    val memberUids: List<String> = emptyList(),
-    val title: String = "",
-    val caption: String = "",
-    val photoUri: String = "",
-    val presetKey: String = "",
     val dateLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,

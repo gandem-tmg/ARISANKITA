@@ -208,7 +208,6 @@ private fun AuthenticatedApp(
     val transactionsState by viewModel.transactions.collectAsStateWithLifecycle()
     val drawsState by viewModel.draws.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcements.collectAsStateWithLifecycle()
-    val galleryState by viewModel.galleryItems.collectAsStateWithLifecycle()
     val menusState by viewModel.customMenus.collectAsStateWithLifecycle()
     val joinReqState by viewModel.joinRequests.collectAsStateWithLifecycle()
     val threadsState by viewModel.chatThreads.collectAsStateWithLifecycle()
@@ -277,7 +276,10 @@ private fun AuthenticatedApp(
             val payments = (paymentsState as? UiState.Success)?.data.orEmpty()
             val allTransactions = (transactionsState as? UiState.Success)?.data.orEmpty()
             val validCategoryKeys = remember(categories) {
-                categories.map { it.name.trim().lowercase(java.util.Locale.ROOT) }.toSet()
+                categories
+                    .filter { it.categoryType != "arisan" }
+                    .map { it.name.trim().lowercase(java.util.Locale.ROOT) }
+                    .toSet()
             }
             val transactions = remember(allTransactions, validCategoryKeys) {
                 allTransactions.filter {
@@ -286,7 +288,6 @@ private fun AuthenticatedApp(
             }
             val draws = (drawsState as? UiState.Success)?.data.orEmpty()
             val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
-            val gallery = (galleryState as? UiState.Success)?.data.orEmpty()
             val menus = (menusState as? UiState.Success)?.data.orEmpty()
             val joinReqs = (joinReqState as? UiState.Success)?.data.orEmpty()
             val threads = (threadsState as? UiState.Success)?.data.orEmpty()
@@ -348,9 +349,17 @@ private fun AuthenticatedApp(
                         categories = categories,
                         payments = payments,
                         transactions = transactions,
+                        draws = draws,
                         onAddExpense = { cat, desc, amt ->
                             viewModel.addTransaction(cat, desc, amt)
                         },
+                        onUpdateArisanAmount = { newAmount, arisanCatId ->
+                            viewModel.updateArisanAmount(newAmount, arisanCatId)
+                        },
+                        onMarkDrawReceived = { draw, received, amount, note ->
+                            viewModel.markDrawReceived(draw, received, amount, note)
+                        },
+                        onNavigateDraw = { currentRoute = AppRoute.DRAW },
                         onRecordPayment = { member, cat, period, amt, status, note, existingId ->
                             viewModel.recordDuesPayment(member, cat, period, amt, status, note, existingId)
                         },
@@ -362,18 +371,11 @@ private fun AuthenticatedApp(
                     AppRoute.COMMUNITY -> CommunityScreen(
                         isOwner = isOwner,
                         announcements = announcements,
-                        galleryItems = gallery,
                         onAddAnnouncement = { title, body, priority ->
                             viewModel.addAnnouncement(title, body, priority)
                         },
                         onDeleteAnnouncement = { ann ->
                             viewModel.deleteItem("announcements", ann.id, "Pengumuman")
-                        },
-                        onAddGalleryItem = { title, caption, uri, preset ->
-                            viewModel.addGalleryItem(title, caption, uri, preset)
-                        },
-                        onDeleteGalleryItem = { item ->
-                            viewModel.deleteItem("gallery_items", item.id, "Foto")
                         },
                     )
 
@@ -393,12 +395,13 @@ private fun AuthenticatedApp(
                     AppRoute.MEMBERS -> MembersScreen(
                         isOwner = isOwner,
                         members = members,
+                        categories = categories,
                         joinRequests = joinReqs,
-                        onAddMember = { name, label, role, slot, joinArisan ->
-                            viewModel.addMember(name, label, role, slot, joinArisan)
+                        onAddMember = { name, label, role, slot, joinArisan, committeeRole, treasurerCatIds ->
+                            viewModel.addMember(name, label, role, slot, joinArisan, committeeRole, treasurerCatIds)
                         },
-                        onToggleJoinArisan = { member, joinArisan ->
-                            viewModel.updateMemberJoinArisan(member, joinArisan)
+                        onUpdateMemberSettings = { member, joinArisan, role, committeeRole, treasurerCatIds ->
+                            viewModel.updateMemberSettings(member, joinArisan, role, committeeRole, treasurerCatIds)
                         },
                         onDeleteMember = { member ->
                             viewModel.deleteItem("members", member.id, "Anggota")
@@ -418,6 +421,9 @@ private fun AuthenticatedApp(
                             viewModel.updateWorkspaceSettings(name, desc, schedConfig, loc, amt)
                         },
                         onAdvanceNextMeeting = { viewModel.advanceNextMeeting() },
+                        onUpdateMemberSettings = { member, joinArisan, role, committeeRole, treasurerCatIds ->
+                            viewModel.updateMemberSettings(member, joinArisan, role, committeeRole, treasurerCatIds)
+                        },
                         onAddCategory = { name, amt, customAmt, mand, type, desc ->
                             viewModel.addDuesCategory(name, amt, customAmt, mand, type, desc)
                         },

@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,19 +49,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.verticalScroll
 import com.example.data.ArisanMember
+import com.example.data.DuesCategory
 import com.example.data.JoinRequest
+import com.example.ui.components.CommitteeRoleEditor
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.InitialAvatar
+import com.example.ui.components.effectiveRoleLabel
+import com.example.ui.components.isCommitteeMember
+import com.example.ui.components.scrollReveal
+import com.example.ui.components.treasurerCategoryNames
 
 @Composable
 fun MembersScreen(
     isOwner: Boolean,
     members: List<ArisanMember>,
+    categories: List<DuesCategory>,
     joinRequests: List<JoinRequest>,
-    onAddMember: (name: String, contactLabel: String, role: String, slotNumber: Long, joinArisan: Boolean) -> Unit,
-    onToggleJoinArisan: (member: ArisanMember, joinArisan: Boolean) -> Unit,
+    onAddMember: (
+        name: String,
+        contactLabel: String,
+        role: String,
+        slotNumber: Long,
+        joinArisan: Boolean,
+        committeeRole: String,
+        treasurerCategoryIds: List<String>,
+    ) -> Unit,
+    onUpdateMemberSettings: (
+        member: ArisanMember,
+        joinArisan: Boolean,
+        role: String,
+        committeeRole: String,
+        treasurerCategoryIds: List<String>,
+    ) -> Unit,
     onDeleteMember: (member: ArisanMember) -> Unit,
     onApproveRequest: (JoinRequest) -> Unit,
     onRejectRequest: (JoinRequest) -> Unit,
@@ -115,7 +137,7 @@ fun MembersScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -211,12 +233,12 @@ fun MembersScreen(
                     )
                 }
             } else {
-                items(filtered, key = { it.id }) { member ->
+                itemsIndexed(filtered, key = { _, member -> member.id }) { idx, member ->
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(18.dp),
                         tonalElevation = 1.dp,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -240,15 +262,18 @@ fun MembersScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    if (member.role == "pengurus") {
+                                    if (member.isCommitteeMember()) {
                                         Surface(
-                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            color = if (member.committeeRole == "bendahara") MaterialTheme.colorScheme.secondaryContainer
+                                            else MaterialTheme.colorScheme.primaryContainer,
                                             shape = RoundedCornerShape(6.dp)
                                         ) {
                                             Text(
-                                                "Pengurus",
+                                                member.effectiveRoleLabel(),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                color = if (member.committeeRole == "bendahara") MaterialTheme.colorScheme.onSecondaryContainer
+                                                else MaterialTheme.colorScheme.onPrimaryContainer,
+                                                fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
@@ -259,6 +284,16 @@ fun MembersScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (member.committeeRole == "bendahara") {
+                                    val catNames = treasurerCategoryNames(member, categories)
+                                    Text(
+                                        text = if (catNames.isNotEmpty()) "Tugas: ${catNames.joinToString(", ")}"
+                                        else "Tugas bendahara: Belum dipilih",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                                 Spacer(Modifier.height(4.dp))
                                 if (!member.joinArisan) {
                                     Surface(
@@ -331,12 +366,17 @@ fun MembersScreen(
         var name by remember { mutableStateOf("") }
         var label by remember { mutableStateOf("") }
         var role by remember { mutableStateOf("anggota") }
+        var committeeRole by remember { mutableStateOf("") }
+        var treasurerCatIds by remember { mutableStateOf<List<String>>(emptyList()) }
         var joinArisan by remember { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
             title = { Text("Tambah Anggota Grup") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(80) },
@@ -351,18 +391,17 @@ fun MembersScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = role == "anggota",
-                            onClick = { role = "anggota" },
-                            label = { Text("Anggota") }
-                        )
-                        FilterChip(
-                            selected = role == "pengurus",
-                            onClick = { role = "pengurus" },
-                            label = { Text("Pengurus") }
-                        )
-                    }
+                    CommitteeRoleEditor(
+                        committeeRole = committeeRole,
+                        selectedCategoryIds = treasurerCatIds,
+                        categories = categories,
+                        onRoleChange = { baseRole, cRole ->
+                            role = baseRole
+                            committeeRole = cRole
+                            if (cRole != "bendahara") treasurerCatIds = emptyList()
+                        },
+                        onSelectedCategoriesChange = { treasurerCatIds = it }
+                    )
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(12.dp),
@@ -404,7 +443,15 @@ fun MembersScreen(
                 Button(
                     onClick = {
                         val nextSlot = (members.maxOfOrNull { it.slotNumber } ?: 0L) + 1L
-                        onAddMember(name, label, role, nextSlot, joinArisan)
+                        onAddMember(
+                            name,
+                            label,
+                            role,
+                            nextSlot,
+                            joinArisan,
+                            committeeRole,
+                            treasurerCatIds,
+                        )
                         showAddDialog = false
                     },
                     enabled = name.trim().isNotEmpty()
@@ -420,15 +467,29 @@ fun MembersScreen(
 
     editParticipationTarget?.let { member ->
         var joinArisan by remember(member.id, member.joinArisan) { mutableStateOf(member.joinArisan) }
+        var role by remember(member.id, member.role) { mutableStateOf(member.role) }
+        var committeeRole by remember(member.id, member.committeeRole) { mutableStateOf(member.committeeRole) }
+        var treasurerCatIds by remember(member.id, member.treasurerCategoryIds) {
+            mutableStateOf(member.treasurerCategoryIds)
+        }
         AlertDialog(
             onDismissRequest = { editParticipationTarget = null },
-            title = { Text("Kepesertaan • ${member.name}") },
+            title = { Text("Atur Anggota • ${member.name}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Atur apakah anggota ini ikut arisan atau hanya ikut iuran grup lainnya.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CommitteeRoleEditor(
+                        committeeRole = committeeRole,
+                        selectedCategoryIds = treasurerCatIds,
+                        categories = categories,
+                        onRoleChange = { baseRole, cRole ->
+                            role = baseRole
+                            committeeRole = cRole
+                            if (cRole != "bendahara") treasurerCatIds = emptyList()
+                        },
+                        onSelectedCategoriesChange = { treasurerCatIds = it }
                     )
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -467,7 +528,13 @@ fun MembersScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onToggleJoinArisan(member, joinArisan)
+                        onUpdateMemberSettings(
+                            member,
+                            joinArisan,
+                            role,
+                            committeeRole,
+                            treasurerCatIds,
+                        )
                         editParticipationTarget = null
                     },
                     modifier = Modifier.testTag("save_member_arisan_button")
