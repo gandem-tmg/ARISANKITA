@@ -9,6 +9,10 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -29,16 +33,6 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) return null
-    return try {
-        context.getString(resId).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
-    }
-}
-
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -54,7 +48,9 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
         onUnauthenticated()
         return
     }
@@ -98,7 +94,9 @@ fun onGoogleSignInClicked(
         onAuthError("Tidak dapat membuka login Google tanpa layar Activity aktif.")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
         onAuthError("Konfigurasi login Google belum tersedia (default_web_client_id).")
         return
     }
@@ -123,6 +121,22 @@ fun onGoogleSignInClicked(
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NoCredentialException) {
+            Log.e("Auth", "No Google credential available", e)
+            onAuthError("Akun Google tidak tersedia atau ditolak konfigurasi OAuth/SHA-1 (${e.message ?: "NoCredential"}).")
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.e("Auth", "Credential provider config error", e)
+            onAuthError("Layanan Google Play / Credential Manager di HP perlu diperbarui (${e.message ?: "ProviderConfig"}). ")
+        } catch (e: GetCredentialException) {
+            Log.e("Auth", "Credential error: ${e.type} - ${e.message}", e)
+            val detail = e.errorMessage?.toString() ?: e.message ?: e.type
+            onAuthError(
+                if (detail.contains("28444") || detail.contains("Developer console", ignoreCase = true) || detail.contains("10:")) {
+                    "Sidik jari SHA-1 APK belum cocok dengan Firebase / Google OAuth ($detail)."
+                } else {
+                    "Gagal masuk dengan Google: $detail"
+                }
+            )
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Gagal masuk dengan Google.")
