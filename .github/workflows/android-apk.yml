@@ -30,19 +30,22 @@ jobs:
           printf "\n84831b9409646a918e30573bab4c9c91346d8abd" >> "$SDK_DIR/licenses/android-sdk-preview-license"
 
           SDKMANAGER_BIN="$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          echo "Using SDK_DIR=$SDK_DIR and SDKMANAGER_BIN=$SDKMANAGER_BIN"
           if [ -n "$SDKMANAGER_BIN" ]; then
             chmod +x "$SDKMANAGER_BIN" || true
             set +o pipefail
             yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
             set -o pipefail
-            "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;37.0.0" || true
-            "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platforms;android-37.0" || "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platforms;android-37" || true
+            "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;37.0.0"
+            if ! "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platforms;android-37.0"; then
+              "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" "platforms;android-37"
+            fi
           fi
 
           if [ -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -e "$SDK_DIR/platforms/android-37" ]; then
             ln -s "$SDK_DIR/platforms/android-37.0" "$SDK_DIR/platforms/android-37"
           fi
-          ls -la "$SDK_DIR/platforms" "$SDK_DIR/build-tools" || true
+          ls -la "$SDK_DIR/platforms" "$SDK_DIR/build-tools"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -58,7 +61,23 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          set +e
+          ./gradlew assembleDebug \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
+            -Dorg.gradle.workers.max=2 \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
+            2>&1 | tee gradle-build.log
+          BUILD_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            echo "=== RINGKASAN ERROR GRADLE ==="
+            awk '/^\* What went wrong:/,/\* Try:/' gradle-build.log | tee -a "$GITHUB_STEP_SUMMARY" || true
+            echo "=== CAUSED BY ==="
+            grep -E "Caused by:|e: |ERROR:|Execution failed for task" gradle-build.log | head -n 30 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            exit "$BUILD_STATUS"
+          fi
 
       - name: Prepare APK file
         run: |
