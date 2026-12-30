@@ -14,6 +14,7 @@ data class UserProfile(
     val displayName: String = "",
     val email: String = "",
     val phone: String = "",
+    val photoUrl: String = "",
     val role: String = "anggota",
     val activeWorkspaceId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -26,6 +27,7 @@ data class Workspace(
     @DocumentId val id: String = "",
     val name: String = "",
     val description: String = "",
+    val iconUrl: String = "",
     val inviteCode: String = "",
     val meetingSchedule: String = "",
     val meetingLocation: String = "",
@@ -215,6 +217,44 @@ data class InviteCodeIndex(
     val workspaceName: String = "",
     val ownerId: String = "",
     val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ActivityNotification(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val notifType: String = "info",
+    val title: String = "",
+    val body: String = "",
+    val targetMemberId: String = "",
+    val targetMemberName: String = "",
+    val targetUid: String = "",
+    val amount: Long = 0L,
+    val dateLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MemberLoan(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val memberId: String = "",
+    val memberName: String = "",
+    val categoryName: String = "",
+    val principalAmount: Long = 0L,
+    val returnedAmount: Long = 0L,
+    val remainingAmount: Long = 0L,
+    val status: String = "aktif",
+    val note: String = "",
+    val dateLabel: String = "",
+    val lastReturnDateLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )

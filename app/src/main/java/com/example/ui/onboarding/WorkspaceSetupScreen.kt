@@ -1,5 +1,7 @@
 package com.example.ui.onboarding
 
+import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -35,18 +38,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.components.GroupIconPickerSection
 import com.example.ui.components.MeetingScheduleConfig
 import com.example.ui.components.MeetingScheduleEditor
 import com.example.ui.components.computeNextMeetingMillis
 import com.example.ui.components.launchGroupQrScanner
+import com.example.ui.components.savePickedGroupIconToInternalStorage
 
 @Composable
 fun WorkspaceSetupScreen(
@@ -62,6 +72,7 @@ fun WorkspaceSetupScreen(
         location: String,
         arisanAmount: Long,
         seedStarter: Boolean,
+        iconUrl: String,
     ) -> Unit,
     onRequestJoin: (code: String, note: String) -> Unit,
     onSignOut: () -> Unit,
@@ -85,8 +96,11 @@ fun WorkspaceSetupScreen(
     var location by remember { mutableStateOf("Balai Warga / Rumah Tuan Rumah") }
     var amountText by remember { mutableStateOf("100000") }
     var seedStarter by remember { mutableStateOf(true) }
+    var pendingGroupIconUri by remember { mutableStateOf<Uri?>(null) }
+    var savingGroupIcon by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var joinCode by remember { mutableStateOf(initialJoinCode.orEmpty()) }
     var joinNote by remember { mutableStateOf("") }
     var submittedGroup by remember { mutableStateOf<String?>(null) }
@@ -119,9 +133,24 @@ fun WorkspaceSetupScreen(
         Column(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.logo_arisankita),
+                        contentDescription = "Logo ArisanKita",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(3.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Halo, ${userName.substringBefore(' ')}",
@@ -180,6 +209,14 @@ fun WorkspaceSetupScreen(
                                 text = "Buat Grup Arisan Baru",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
+                            )
+                            GroupIconPickerSection(
+                                currentIconUrl = "",
+                                pendingUri = pendingGroupIconUri,
+                                groupName = groupName,
+                                enabled = !isBusy && !savingGroupIcon,
+                                onPickUri = { pendingGroupIconUri = it },
+                                onResetDefault = { pendingGroupIconUri = null }
                             )
                             OutlinedTextField(
                                 value = groupName,
@@ -254,20 +291,45 @@ fun WorkspaceSetupScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        onCreateWorkspace(
-                                            groupName,
-                                            description,
-                                            inviteCode,
-                                            scheduleConfig,
-                                            location,
-                                            amountText.toLongOrNull() ?: 100_000L,
-                                            seedStarter
-                                        )
+                                        val picked = pendingGroupIconUri
+                                        val amountVal = amountText.toLongOrNull() ?: 100_000L
+                                        if (picked != null) {
+                                            savingGroupIcon = true
+                                            scope.launch {
+                                                val savedPath = savePickedGroupIconToInternalStorage(
+                                                    context = context,
+                                                    key = inviteCode.ifBlank { "new" },
+                                                    sourceUri = picked
+                                                )
+                                                savingGroupIcon = false
+                                                onCreateWorkspace(
+                                                    groupName,
+                                                    description,
+                                                    inviteCode,
+                                                    scheduleConfig,
+                                                    location,
+                                                    amountVal,
+                                                    seedStarter,
+                                                    savedPath.orEmpty()
+                                                )
+                                            }
+                                        } else {
+                                            onCreateWorkspace(
+                                                groupName,
+                                                description,
+                                                inviteCode,
+                                                scheduleConfig,
+                                                location,
+                                                amountVal,
+                                                seedStarter,
+                                                ""
+                                            )
+                                        }
                                     },
-                                    enabled = !isBusy && groupName.trim().length >= 2 && scheduleConfig.scheduleLabel.isNotBlank() && location.isNotBlank(),
+                                    enabled = !isBusy && !savingGroupIcon && groupName.trim().length >= 2 && scheduleConfig.scheduleLabel.isNotBlank() && location.isNotBlank(),
                                     modifier = Modifier.weight(1.4f).testTag("create_workspace_submit")
                                 ) {
-                                    if (isBusy) {
+                                    if (isBusy || savingGroupIcon) {
                                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                                         Spacer(Modifier.width(8.dp))
                                     }

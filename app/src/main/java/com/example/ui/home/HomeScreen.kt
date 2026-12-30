@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -69,9 +70,12 @@ import com.example.data.Announcement
 import com.example.data.ArisanMember
 import com.example.data.CustomMenu
 import com.example.data.DrawRecord
+import com.example.data.DuesCategory
 import com.example.data.FinanceTransaction
 import com.example.data.Workspace
+import com.example.ui.components.GroupIcon
 import com.example.ui.components.GroupQrDialog
+import com.example.ui.components.MeetingInvitationDialog
 import com.example.ui.components.MeetingScheduleConfig
 import com.example.ui.components.MeetingScheduleEditor
 import com.example.ui.components.RoleBadge
@@ -89,6 +93,7 @@ fun HomeScreen(
     workspace: Workspace,
     isOwner: Boolean,
     members: List<ArisanMember>,
+    categories: List<DuesCategory>,
     transactions: List<FinanceTransaction>,
     draws: List<DrawRecord>,
     announcements: List<Announcement>,
@@ -115,6 +120,7 @@ fun HomeScreen(
     var selectedMenu by remember { mutableStateOf<CustomMenu?>(null) }
     var showEditSchedule by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showInviteDialog by remember { mutableStateOf(false) }
 
     val bannerPreview = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_home_banner)
@@ -153,20 +159,35 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = workspace.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                GroupIcon(
+                                    iconUrl = workspace.iconUrl,
+                                    groupName = workspace.name,
+                                    sizeDp = 42,
+                                    borderColor = Color.White.copy(alpha = 0.85f),
+                                    showBorder = true
                                 )
-                                Text(
-                                    text = "Kode Grup: ${workspace.inviteCode} • Putaran #${workspace.currentRound}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = workspace.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Kode Grup: ${workspace.inviteCode} • Putaran #${workspace.currentRound}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { showQrDialog = true },
@@ -413,6 +434,19 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { showInviteDialog = true },
+                        modifier = Modifier.fillMaxWidth().testTag("home_share_invitation_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bagikan Undangan ke WhatsApp")
                     }
                 }
             }
@@ -697,6 +731,15 @@ fun HomeScreen(
         GroupQrDialog(
             workspace = workspace,
             onDismiss = { showQrDialog = false }
+        )
+    }
+
+    if (showInviteDialog) {
+        MeetingInvitationDialog(
+            workspace = workspace,
+            categories = categories,
+            draws = draws,
+            onDismiss = { showInviteDialog = false }
         )
     }
 }

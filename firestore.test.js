@@ -116,6 +116,24 @@ test("User profile PII isolation and role escalation prevention", async () => {
     })
   );
 
+  // Owner can update displayName, phone, and photoUrl
+  await assertSucceeds(
+    memberDb.collection("users").doc(MEMBER_UID).update({
+      displayName: "Budi S.",
+      phone: "08123456789",
+      photoUrl: "https://lh3.googleusercontent.com/a/example-photo",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Outsider cannot update member profile
+  await assertFails(
+    outsiderDb.collection("users").doc(MEMBER_UID).update({
+      photoUrl: "https://evil.example.com/p.png",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
   // Outsider cannot read member PII
   await assertFails(outsiderDb.collection("users").doc(MEMBER_UID).get());
   await assertFails(outsiderDb.collection("users").get());
@@ -394,5 +412,202 @@ test("DrawRecord receipt status can be updated by owner and blocked for member",
         receivedByWinner: false,
         updatedAt: new Date(Date.now() - 200),
       })
+  );
+});
+
+test("Workspace iconUrl can be updated by owner and blocked for member", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+
+  await assertSucceeds(
+    adminDb.collection("workspaces").doc(WORKSPACE_ID).update({
+      iconUrl: "file:///data/user/0/com.aistudio.arisankita.krmqvx/files/group_icon_1.jpg",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertFails(
+    memberDb.collection("workspaces").doc(WORKSPACE_ID).update({
+      iconUrl: "file:///hacked.jpg",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Member can self-claim multiple unclaimed names and cannot hijack others", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const ts = nowPast();
+  const membersCol = adminDb.collection("workspaces").doc(WORKSPACE_ID).collection("members");
+
+  await assertSucceeds(membersCol.doc("m_a").set({
+    ownerId: ADMIN_UID,
+    memberUids: [ADMIN_UID, MEMBER_UID],
+    name: "Budi",
+    role: "anggota",
+    slotNumber: 1,
+    winCount: 0,
+    wonCurrentCycle: false,
+    linkedUid: "",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(membersCol.doc("m_b").set({
+    ownerId: ADMIN_UID,
+    memberUids: [ADMIN_UID, MEMBER_UID],
+    name: "Siti (Istri Budi)",
+    role: "anggota",
+    slotNumber: 2,
+    winCount: 0,
+    wonCurrentCycle: false,
+    linkedUid: "",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(membersCol.doc("m_other").set({
+    ownerId: ADMIN_UID,
+    memberUids: [ADMIN_UID, MEMBER_UID],
+    name: "Pak Joko",
+    role: "anggota",
+    slotNumber: 3,
+    winCount: 0,
+    wonCurrentCycle: false,
+    linkedUid: ADMIN_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+
+  const memberMembersCol = memberDb.collection("workspaces").doc(WORKSPACE_ID).collection("members");
+  // Can claim 2 unclaimed members to own UID
+  await assertSucceeds(memberMembersCol.doc("m_a").update({
+    linkedUid: MEMBER_UID,
+    updatedAt: new Date(Date.now() - 400),
+  }));
+  await assertSucceeds(memberMembersCol.doc("m_b").update({
+    linkedUid: MEMBER_UID,
+    updatedAt: new Date(Date.now() - 350),
+  }));
+  // Can unclaim own member
+  await assertSucceeds(memberMembersCol.doc("m_b").update({
+    linkedUid: "",
+    updatedAt: new Date(Date.now() - 300),
+  }));
+  // Cannot hijack someone else's claimed member
+  await assertFails(memberMembersCol.doc("m_other").update({
+    linkedUid: MEMBER_UID,
+    updatedAt: new Date(Date.now() - 250),
+  }));
+  // Cannot modify role while claiming
+  await assertFails(memberMembersCol.doc("m_a").update({
+    role: "pengurus",
+    updatedAt: new Date(Date.now() - 200),
+  }));
+  // Outsider cannot claim
+  await assertFails(
+    outsiderDb.collection("workspaces").doc(WORKSPACE_ID).collection("members").doc("m_b").update({
+      linkedUid: OUTSIDER_UID,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+});
+
+test("Activity notifications can be created by owner and read by members", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const ts = nowPast();
+
+  await assertSucceeds(
+    adminDb.collection("workspaces").doc(WORKSPACE_ID).collection("notifications").doc("n_1").set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      notifType: "peminjaman",
+      title: "Peminjaman Dana Sosial",
+      body: "Pak Ahmad meminjam Rp 500.000 dari Dana Sosial.",
+      amount: 500000,
+      dateLabel: "29 Des 2026",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("workspaces").doc(WORKSPACE_ID).collection("notifications")
+      .where("memberUids", "array-contains", MEMBER_UID).get()
+  );
+  await assertFails(
+    memberDb.collection("workspaces").doc(WORKSPACE_ID).collection("notifications").doc("n_fake").set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      notifType: "info",
+      title: "Fake",
+      body: "Fake",
+      dateLabel: "29 Des 2026",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    outsiderDb.collection("workspaces").doc(WORKSPACE_ID).collection("notifications").doc("n_1").get()
+  );
+});
+
+test("Member loans and repayments enforce remainingAmount math and owner permissions", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const ts = nowPast();
+  const loanRef = adminDb.collection("workspaces").doc(WORKSPACE_ID).collection("loans").doc("loan_1");
+
+  await assertSucceeds(
+    loanRef.set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      memberId: "m_1",
+      memberName: "Budi",
+      categoryName: "Dana Sosial",
+      principalAmount: 500000,
+      returnedAmount: 0,
+      remainingAmount: 500000,
+      status: "aktif",
+      note: "Biaya berobat",
+      dateLabel: "29 Des 2026",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Partial repayment succeeds
+  await assertSucceeds(
+    loanRef.update({
+      returnedAmount: 200000,
+      remainingAmount: 300000,
+      status: "aktif",
+      lastReturnDateLabel: "30 Des 2026",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Inconsistent remainingAmount fails
+  await assertFails(
+    loanRef.update({
+      returnedAmount: 500000,
+      remainingAmount: 100000,
+      status: "lunas",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Member cannot alter loan record
+  await assertFails(
+    memberDb.collection("workspaces").doc(WORKSPACE_ID).collection("loans").doc("loan_1").update({
+      returnedAmount: 500000,
+      remainingAmount: 0,
+      status: "lunas",
+      updatedAt: new Date(Date.now() - 200),
+    })
   );
 });

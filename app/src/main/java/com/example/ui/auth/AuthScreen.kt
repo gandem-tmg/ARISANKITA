@@ -1,5 +1,6 @@
 package com.example.ui.auth
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,8 @@ import com.example.R
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
 import com.example.ui.components.launchGroupQrScanner
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 
 @Composable
 fun AuthScreen(
@@ -80,6 +83,8 @@ fun AuthScreen(
     var showQuickJoinDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(350L)
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -117,31 +122,23 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                tonalElevation = 2.dp
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 4.dp,
+                tonalElevation = 1.dp,
+                modifier = Modifier.size(104.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                    Text(
-                        text = "ArisanKita",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
+                Image(
+                    painter = painterResource(R.drawable.logo_arisankita),
+                    contentDescription = "Logo ArisanKita",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp)
+                )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
 
             Surface(
                 shape = RoundedCornerShape(26.dp),

@@ -31,6 +31,10 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,7 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ThemeMode
+import com.example.ui.components.GroupIcon
 import com.example.ui.components.SyncStatusPill
+import com.example.ui.components.UserAvatar
 
 enum class AppRoute(
     val label: String,
@@ -82,12 +88,19 @@ enum class AppRoute(
 fun AppShell(
     currentRoute: AppRoute,
     workspaceName: String,
+    workspaceIconUrl: String,
     isOwner: Boolean,
     isOnline: Boolean,
     themeMode: ThemeMode,
+    userDisplayName: String,
+    userPhotoUrl: String,
+    googlePhotoUrl: String,
+    unreadNotificationCount: Int = 0,
     snackbarHostState: SnackbarHostState,
     onSelectRoute: (AppRoute) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onOpenNotifications: () -> Unit = {},
+    onOpenProfile: () -> Unit,
     onSignOut: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
@@ -119,6 +132,14 @@ fun AppShell(
                                     contentDescription = "Kembali ke Beranda"
                                 )
                             }
+                        } else {
+                            GroupIcon(
+                                iconUrl = workspaceIconUrl,
+                                groupName = workspaceName,
+                                sizeDp = 32,
+                                showBorder = true,
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp)
+                            )
                         }
                     },
                     title = {
@@ -132,12 +153,39 @@ fun AppShell(
                     },
                     actions = {
                         SyncStatusPill(isOnline = isOnline)
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(2.dp))
                         IconButton(
-                            onClick = { onSelectRoute(AppRoute.MEMBERS) },
-                            modifier = Modifier.testTag("topbar_members_button")
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("topbar_notifications_button")
                         ) {
-                            Icon(Icons.Outlined.Groups, contentDescription = "Daftar anggota")
+                            BadgedBox(
+                                badge = {
+                                    if (unreadNotificationCount > 0) {
+                                        Badge {
+                                            Text(
+                                                if (unreadNotificationCount > 9) "9+" else unreadNotificationCount.toString()
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Notifications,
+                                    contentDescription = "Notifikasi aktivitas & iuran"
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onOpenProfile,
+                            modifier = Modifier.testTag("topbar_profile_button")
+                        ) {
+                            UserAvatar(
+                                photoUrl = userPhotoUrl,
+                                displayName = userDisplayName,
+                                sizeDp = 30,
+                                fallbackPhotoUrl = googlePhotoUrl,
+                                showBorder = true
+                            )
                         }
                         Box {
                             IconButton(
@@ -150,6 +198,34 @@ fun AppShell(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Profil Saya") },
+                                    leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenProfile()
+                                    },
+                                    modifier = Modifier.testTag("topbar_profile_menu_item")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Daftar Anggota") },
+                                    leadingIcon = { Icon(Icons.Outlined.Groups, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onSelectRoute(AppRoute.MEMBERS)
+                                    },
+                                    modifier = Modifier.testTag("topbar_members_button")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Notifikasi & Aktivitas") },
+                                    leadingIcon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenNotifications()
+                                    },
+                                    modifier = Modifier.testTag("topbar_notifications_menu_item")
+                                )
+                                HorizontalDivider()
                                 ThemeMode.entries.forEach { mode ->
                                     val icon = when (mode) {
                                         ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto

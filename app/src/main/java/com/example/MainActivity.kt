@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Activity
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,10 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -33,7 +34,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -45,11 +45,17 @@ import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UiState
 import com.example.data.signOutUser
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.google.firebase.firestore.FirebaseFirestore
 import com.example.ui.admin.AdminDashboardScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.chat.ChatScreen
 import com.example.ui.community.CommunityScreen
+import com.example.ui.components.MyLinkedMembersDialog
+import com.example.ui.components.NotificationsDialog
+import com.example.ui.components.ProfileDialog
 import com.example.ui.components.rememberIsOnline
 import com.example.ui.draw.DrawScreen
 import com.example.ui.finance.FinanceScreen
@@ -68,8 +74,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        LocalNotificationHelper.ensureChannels(this)
         setContent {
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    LocalNotificationHelper.ensureChannels(applicationContext)
+                }
+            }
             val themeMode by ThemePreferences.observeThemeMode(this)
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
             val darkTheme = when (themeMode) {
@@ -79,8 +89,8 @@ class MainActivity : ComponentActivity() {
             }
             val view = LocalView.current
             if (!view.isInEditMode) {
-                SideEffect {
-                    val window = (view.context as? Activity)?.window ?: return@SideEffect
+                LaunchedEffect(darkTheme, view) {
+                    val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
                     val controller = WindowCompat.getInsetsController(window, view)
                     controller.isAppearanceLightStatusBars = !darkTheme
                     controller.isAppearanceLightNavigationBars = !darkTheme
@@ -134,11 +144,13 @@ private fun ArisanKitaRoot(
             ?: user.email?.substringBefore('@')
             ?: "Pengguna"
         val email = user.email.orEmpty()
+        val googlePhotoUrl = user.photoUrl?.toString().orEmpty()
         key(uid) {
             AuthenticatedApp(
                 currentUserId = uid,
                 currentUserName = displayName,
                 currentUserEmail = email,
+                currentUserPhotoUrl = googlePhotoUrl,
                 themeMode = themeMode,
                 pendingJoinCode = pendingJoinCode,
                 onClearPendingJoinCode = { pendingJoinCode = null },
@@ -153,6 +165,7 @@ private fun AuthenticatedApp(
     currentUserId: String,
     currentUserName: String,
     currentUserEmail: String,
+    currentUserPhotoUrl: String,
     themeMode: ThemeMode,
     pendingJoinCode: String?,
     onClearPendingJoinCode: () -> Unit,
@@ -164,19 +177,37 @@ private fun AuthenticatedApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val isOnline = rememberIsOnline()
 
+    val firestoreDb by produceState<FirebaseFirestore?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) {
+            ArisanRepository.provideFirestoreInstance(context.applicationContext)
+        }
+    }
+
+    val db = firestoreDb
+    if (db == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator()
+                Text("Menyiapkan ArisanKita...")
+            }
+        }
+        return
+    }
+
     val viewModel: ArisanViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val repo = ArisanRepository(app)
+                val repo = ArisanRepository(db)
                 ArisanViewModel(
                     repository = repo,
                     currentUserId = currentUserId,
                     currentUserName = currentUserName,
                     currentUserEmail = currentUserEmail,
+                    currentUserPhotoUrl = currentUserPhotoUrl,
                 )
             }
         }
@@ -198,6 +229,18 @@ private fun AuthenticatedApp(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.newActivityEvent.collect { notif ->
+            LocalNotificationHelper.showActivityNotification(
+                context = context,
+                title = notif.title,
+                body = notif.body,
+                notificationId = notif.id.hashCode()
+            )
+        }
+    }
+
+    val userProfileState by viewModel.userProfile.collectAsStateWithLifecycle()
     val workspacesState by viewModel.workspaces.collectAsStateWithLifecycle()
     val activeWorkspace by viewModel.activeWorkspace.collectAsStateWithLifecycle()
     val isOwner by viewModel.isWorkspaceOwner.collectAsStateWithLifecycle()
@@ -206,16 +249,25 @@ private fun AuthenticatedApp(
     val categoriesState by viewModel.duesCategories.collectAsStateWithLifecycle()
     val paymentsState by viewModel.duesPayments.collectAsStateWithLifecycle()
     val transactionsState by viewModel.transactions.collectAsStateWithLifecycle()
+    val loansState by viewModel.loans.collectAsStateWithLifecycle()
     val drawsState by viewModel.draws.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcements.collectAsStateWithLifecycle()
     val menusState by viewModel.customMenus.collectAsStateWithLifecycle()
+    val notificationsState by viewModel.notifications.collectAsStateWithLifecycle()
     val joinReqState by viewModel.joinRequests.collectAsStateWithLifecycle()
     val threadsState by viewModel.chatThreads.collectAsStateWithLifecycle()
     val messagesState by viewModel.activeChatMessages.collectAsStateWithLifecycle()
     val selectedThreadId by viewModel.selectedChatThreadId.collectAsStateWithLifecycle()
 
+    val userProfile = (userProfileState as? UiState.Success)?.data
+    val effectiveDisplayName = userProfile?.displayName?.takeIf { it.isNotBlank() } ?: currentUserName
+    val effectivePhotoUrl = userProfile?.photoUrl?.takeIf { it.isNotBlank() } ?: currentUserPhotoUrl
+
     var currentRoute by remember { mutableStateOf(AppRoute.HOME) }
     var forceSetupScreen by remember { mutableStateOf(false) }
+    var showProfileDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showClaimMembersDialog by remember { mutableStateOf(false) }
 
     val handleSignOut: () -> Unit = {
         signOutUser(credentialManager, scope)
@@ -252,9 +304,9 @@ private fun AuthenticatedApp(
                 isBusy = isBusy,
                 initialJoinCode = pendingJoinCode,
                 onClearPendingJoinCode = onClearPendingJoinCode,
-                onCreateWorkspace = { name, desc, code, schedConfig, loc, amt, seed ->
+                onCreateWorkspace = { name, desc, code, schedConfig, loc, amt, seed, iconUrl ->
                     onClearPendingJoinCode()
-                    viewModel.createWorkspace(name, desc, code, schedConfig, loc, amt, seed) {
+                    viewModel.createWorkspace(name, desc, code, schedConfig, loc, amt, seed, iconUrl) {
                         forceSetupScreen = false
                         currentRoute = AppRoute.HOME
                     }
@@ -269,7 +321,9 @@ private fun AuthenticatedApp(
         else -> {
             val ws = activeWorkspace!!
             LaunchedEffect(ws.id) {
-                FcmTopicHelper.subscribeToWorkspace(ws.id)
+                withContext(Dispatchers.IO) {
+                    FcmTopicHelper.subscribeToWorkspace(ws.id)
+                }
             }
             val members = (membersState as? UiState.Success)?.data.orEmpty()
             val categories = (categoriesState as? UiState.Success)?.data.orEmpty()
@@ -286,12 +340,44 @@ private fun AuthenticatedApp(
                     it.categoryName.trim().lowercase(java.util.Locale.ROOT) in validCategoryKeys
                 }
             }
+            val loans = (loansState as? UiState.Success)?.data.orEmpty()
             val draws = (drawsState as? UiState.Success)?.data.orEmpty()
             val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
             val menus = (menusState as? UiState.Success)?.data.orEmpty()
+            val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
             val joinReqs = (joinReqState as? UiState.Success)?.data.orEmpty()
             val threads = (threadsState as? UiState.Success)?.data.orEmpty()
             val messages = (messagesState as? UiState.Success)?.data.orEmpty()
+
+            val myLinkedMemberIds = remember(members, currentUserId) {
+                members.filter { it.linkedUid == currentUserId }.map { it.id }.toSet()
+            }
+            val myLinkedMemberNames = remember(members, currentUserId) {
+                members.filter { it.linkedUid == currentUserId }.map { it.name }
+            }
+            val notifPrefs = remember(context) {
+                context.getSharedPreferences("arisankita_notif_prefs", Context.MODE_PRIVATE)
+            }
+            val seenKey = "seen_${currentUserId}_${ws.id}"
+            var lastSeenNotifSeconds by remember(seenKey) {
+                mutableStateOf(notifPrefs.getLong(seenKey, 0L))
+            }
+            val unreadCount = remember(notifications, lastSeenNotifSeconds, currentUserId, myLinkedMemberIds) {
+                notifications.count { n ->
+                    val ts = n.createdAt?.seconds ?: 0L
+                    val relevant = n.targetUid.isBlank() ||
+                        n.targetUid == currentUserId ||
+                        (n.targetMemberId.isNotBlank() && n.targetMemberId in myLinkedMemberIds)
+                    relevant && ts > lastSeenNotifSeconds
+                }
+            }
+            val openNotifications: () -> Unit = {
+                val maxTs = notifications.maxOfOrNull { it.createdAt?.seconds ?: 0L } ?: 0L
+                val newSeen = maxOf(lastSeenNotifSeconds, maxTs)
+                lastSeenNotifSeconds = newSeen
+                notifPrefs.edit().putLong(seenKey, newSeen).apply()
+                showNotificationsDialog = true
+            }
 
             LaunchedEffect(ws.id, isOwner, categoriesState, transactionsState) {
                 if (isOwner) {
@@ -302,12 +388,19 @@ private fun AuthenticatedApp(
             AppShell(
                 currentRoute = currentRoute,
                 workspaceName = ws.name,
+                workspaceIconUrl = ws.iconUrl,
                 isOwner = isOwner,
                 isOnline = isOnline,
                 themeMode = themeMode,
+                userDisplayName = effectiveDisplayName,
+                userPhotoUrl = effectivePhotoUrl,
+                googlePhotoUrl = currentUserPhotoUrl,
+                unreadNotificationCount = unreadCount,
                 snackbarHostState = snackbarHostState,
                 onSelectRoute = { currentRoute = it },
                 onSelectThemeMode = onSelectThemeMode,
+                onOpenNotifications = openNotifications,
+                onOpenProfile = { showProfileDialog = true },
                 onSignOut = handleSignOut
             ) { _ ->
                 when (currentRoute) {
@@ -315,6 +408,7 @@ private fun AuthenticatedApp(
                         workspace = ws,
                         isOwner = isOwner,
                         members = members,
+                        categories = categories,
                         transactions = transactions,
                         draws = draws,
                         announcements = announcements,
@@ -349,9 +443,16 @@ private fun AuthenticatedApp(
                         categories = categories,
                         payments = payments,
                         transactions = transactions,
+                        loans = loans,
                         draws = draws,
-                        onAddExpense = { cat, desc, amt ->
-                            viewModel.addTransaction(cat, desc, amt)
+                        onAddExpense = { cat, desc, amt, isLoan ->
+                            viewModel.addTransaction(cat, desc, amt, isLoan)
+                        },
+                        onRecordLoan = { member, cat, amt, note ->
+                            viewModel.recordMemberLoan(member, cat, amt, note)
+                        },
+                        onRecordLoanRepayment = { loan, repayAmt, note ->
+                            viewModel.recordLoanRepayment(loan, repayAmt, note)
                         },
                         onUpdateArisanAmount = { newAmount, arisanCatId ->
                             viewModel.updateArisanAmount(newAmount, arisanCatId)
@@ -394,9 +495,12 @@ private fun AuthenticatedApp(
 
                     AppRoute.MEMBERS -> MembersScreen(
                         isOwner = isOwner,
+                        currentUserId = currentUserId,
                         members = members,
                         categories = categories,
                         joinRequests = joinReqs,
+                        onOpenClaimMembers = { showClaimMembersDialog = true },
+                        onToggleClaim = { member, claim -> viewModel.setMemberClaim(member, claim) },
                         onAddMember = { name, label, role, slot, joinArisan, committeeRole, treasurerCatIds ->
                             viewModel.addMember(name, label, role, slot, joinArisan, committeeRole, treasurerCatIds)
                         },
@@ -415,10 +519,11 @@ private fun AuthenticatedApp(
                         members = members,
                         categories = categories,
                         transactions = transactions,
+                        draws = draws,
                         customMenus = menus,
                         joinRequests = joinReqs,
-                        onUpdateSettings = { name, desc, schedConfig, loc, amt ->
-                            viewModel.updateWorkspaceSettings(name, desc, schedConfig, loc, amt)
+                        onUpdateSettings = { name, desc, schedConfig, loc, amt, iconUrl ->
+                            viewModel.updateWorkspaceSettings(name, desc, schedConfig, loc, amt, iconUrl)
                         },
                         onAdvanceNextMeeting = { viewModel.advanceNextMeeting() },
                         onUpdateMemberSettings = { member, joinArisan, role, committeeRole, treasurerCatIds ->
@@ -444,6 +549,51 @@ private fun AuthenticatedApp(
                         onOpenNewWorkspace = { forceSetupScreen = true },
                     )
                 }
+            }
+
+            if (showProfileDialog) {
+                ProfileDialog(
+                    uid = currentUserId,
+                    userProfile = userProfile,
+                    fallbackName = effectiveDisplayName,
+                    email = currentUserEmail,
+                    googlePhotoUrl = currentUserPhotoUrl,
+                    isOwner = isOwner,
+                    isBusy = isBusy,
+                    linkedMemberNames = myLinkedMemberNames,
+                    onOpenClaimMembers = { showClaimMembersDialog = true },
+                    onSaveProfile = { newName, newPhone, newPhotoUrl ->
+                        viewModel.updateUserProfile(newName, newPhone, newPhotoUrl) {
+                            showProfileDialog = false
+                        }
+                    },
+                    onDismiss = { showProfileDialog = false }
+                )
+            }
+
+            if (showClaimMembersDialog) {
+                MyLinkedMembersDialog(
+                    currentUserId = currentUserId,
+                    members = members,
+                    isBusy = isBusy,
+                    onToggleClaim = { member, claim ->
+                        viewModel.setMemberClaim(member, claim)
+                    },
+                    onDismiss = { showClaimMembersDialog = false }
+                )
+            }
+
+            if (showNotificationsDialog) {
+                NotificationsDialog(
+                    currentUserId = currentUserId,
+                    members = members,
+                    categories = categories,
+                    payments = payments,
+                    loans = loans,
+                    notifications = notifications,
+                    onOpenClaimMembers = { showClaimMembersDialog = true },
+                    onDismiss = { showNotificationsDialog = false }
+                )
             }
         }
     }

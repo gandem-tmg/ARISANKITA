@@ -62,6 +62,7 @@ service cloud.firestore {
              data.role in ['pengurus', 'anggota'] &&
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000)) &&
              (!('activeWorkspaceId' in data) || (data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -85,6 +86,7 @@ service cloud.firestore {
     function isValidWorkspace(data) {
       return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             (!('iconUrl' in data) || (data.iconUrl is string && data.iconUrl.size() <= 1000)) &&
              data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 20 &&
              data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$') &&
              data.meetingSchedule is string && data.meetingSchedule.size() >= 1 && data.meetingSchedule.size() <= 120 &&
@@ -249,6 +251,38 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidActivityNotification(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.notifType in ['arisan_lunas', 'arisan_belum', 'iuran_lunas', 'iuran_belum', 'pengeluaran', 'peminjaman', 'pengembalian', 'undian', 'info'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 400 &&
+             (!('targetMemberId' in data) || (data.targetMemberId is string && data.targetMemberId.size() <= 128)) &&
+             (!('targetMemberName' in data) || (data.targetMemberName is string && data.targetMemberName.size() <= 80)) &&
+             (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128)) &&
+             (!('amount' in data) || (data.amount is int && data.amount >= 0 && data.amount <= 1000000000)) &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMemberLoan(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberUids(data.memberUids) &&
+             data.memberId is string && isValidId(data.memberId) &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
+             data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 60 &&
+             data.principalAmount is int && data.principalAmount >= 1 && data.principalAmount <= 1000000000 &&
+             data.returnedAmount is int && data.returnedAmount >= 0 && data.returnedAmount <= data.principalAmount &&
+             data.remainingAmount is int && data.remainingAmount == data.principalAmount - data.returnedAmount &&
+             data.status in ['aktif', 'lunas'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             (!('lastReturnDateLabel' in data) || (data.lastReturnDateLabel is string && data.lastReturnDateLabel.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- COLLECTION RULES ---
 
     // 1. User Profiles (PII strictly isolated to owner or global admin)
@@ -262,7 +296,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'activeWorkspaceId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'photoUrl', 'role', 'activeWorkspaceId', 'createdAt', 'updatedAt']) &&
                        (incoming().role == 'anggota' || isBootstrappedAdmin());
 
       allow update: if isSignedIn() &&
@@ -272,7 +306,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (incoming().role == existing().role || isAdmin()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'role', 'activeWorkspaceId', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'photoUrl', 'role', 'activeWorkspaceId', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(userId);
     }
@@ -336,7 +370,7 @@ service cloud.firestore {
                        incoming().ownerId == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().keys().hasAll(['name', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'arisanAmount', 'currentRound', 'ownerId', 'ownerName', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'description', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerId', 'ownerName', 'memberUids', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['name', 'description', 'iconUrl', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerId', 'ownerName', 'memberUids', 'createdAt', 'updatedAt']);
 
       allow update: if isSignedIn() &&
                        isValidId(workspaceId) &&
@@ -344,7 +378,7 @@ service cloud.firestore {
                        (existing().ownerId == request.auth.uid || isAdmin()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerName', 'memberUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconUrl', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerName', 'memberUids', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
 
@@ -402,10 +436,22 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(memberId) &&
                          isValidMember(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'contactLabel', 'role', 'committeeRole', 'treasurerCategoryIds', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'contactLabel', 'role', 'committeeRole', 'treasurerCategoryIds', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'updatedAt'])
+                           ) ||
+                           (
+                             isSharedSubcollectionMember(existing()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']) &&
+                             (
+                               ((!('linkedUid' in existing()) || existing().linkedUid == '') && incoming().linkedUid == request.auth.uid) ||
+                               (('linkedUid' in existing() && existing().linkedUid == request.auth.uid) && incoming().linkedUid == '')
+                             )
+                           )
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -646,6 +692,58 @@ service cloud.firestore {
                            isValidId(messageId) &&
                            (existing().ownerId == request.auth.uid || isAdmin());
         }
+      }
+
+      // 4k. Activity & Personal Notification Feed
+      match /notifications/{notifId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(notifId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(notifId) &&
+                         isValidActivityNotification(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'notifType', 'title', 'body', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'notifType', 'title', 'body', 'targetMemberId', 'targetMemberName', 'targetUid', 'amount', 'dateLabel', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(notifId) &&
+                         isValidActivityNotification(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(notifId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+
+      // 4l. Member Loans & Repayments (Peminjaman & Pengembalian)
+      match /loans/{loanId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(loanId) && (isSharedSubcollectionMember(existing()) || isAdmin());
+        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+
+        allow create: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(loanId) &&
+                         isValidMemberLoan(incoming()) &&
+                         (incoming().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().keys().hasAll(['ownerId', 'memberUids', 'memberId', 'memberName', 'categoryName', 'principalAmount', 'returnedAmount', 'remainingAmount', 'status', 'dateLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'memberId', 'memberName', 'categoryName', 'principalAmount', 'returnedAmount', 'remainingAmount', 'status', 'note', 'dateLabel', 'lastReturnDateLabel', 'createdAt', 'updatedAt']);
+
+        allow update: if isSignedIn() &&
+                         isValidId(workspaceId) &&
+                         isValidId(loanId) &&
+                         isValidMemberLoan(incoming()) &&
+                         (existing().ownerId == request.auth.uid || isAdmin()) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().memberId == existing().memberId &&
+                         incoming().principalAmount == existing().principalAmount &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'returnedAmount', 'remainingAmount', 'status', 'note', 'lastReturnDateLabel', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(loanId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
     }
   }

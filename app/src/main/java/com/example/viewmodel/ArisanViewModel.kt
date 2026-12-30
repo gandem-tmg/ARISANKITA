@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ActivityNotification
 import com.example.data.Announcement
 import com.example.data.ArisanMember
 import com.example.data.ArisanRepository
@@ -14,6 +15,7 @@ import com.example.data.DuesCategory
 import com.example.data.DuesPayment
 import com.example.data.FinanceTransaction
 import com.example.data.JoinRequest
+import com.example.data.MemberLoan
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.data.Workspace
@@ -45,6 +47,7 @@ class ArisanViewModel(
     val currentUserId: String,
     val currentUserName: String,
     val currentUserEmail: String,
+    val currentUserPhotoUrl: String = "",
 ) : ViewModel() {
 
     private val _selectedWorkspaceId = MutableStateFlow<String?>(null)
@@ -62,11 +65,15 @@ class ArisanViewModel(
     private val _newAnnouncementEvent = MutableSharedFlow<Announcement>(extraBufferCapacity = 4)
     val newAnnouncementEvent = _newAnnouncementEvent.asSharedFlow()
 
+    private val _newActivityEvent = MutableSharedFlow<ActivityNotification>(extraBufferCapacity = 8)
+    val newActivityEvent = _newActivityEvent.asSharedFlow()
+
     private var seenAnnouncementIds: Set<String>? = null
+    private var seenNotificationIds: Set<String>? = null
 
     init {
         viewModelScope.launch {
-            repository.ensureUserProfile(currentUserName, currentUserEmail)
+            repository.ensureUserProfile(currentUserName, currentUserEmail, currentUserPhotoUrl)
         }
     }
 
@@ -139,6 +146,11 @@ class ArisanViewModel(
             repository.observeTransactions(ws.id, currentUserId)
         }
 
+    val loans: StateFlow<UiState<List<MemberLoan>>> =
+        observeForActiveWorkspace("LoansVM", "Gagal memuat catatan pinjaman.") { ws ->
+            repository.observeLoans(ws.id, currentUserId)
+        }
+
     val draws: StateFlow<UiState<List<DrawRecord>>> =
         observeForActiveWorkspace("DrawsVM", "Gagal memuat riwayat undian.") { ws ->
             repository.observeDraws(ws.id, currentUserId)
@@ -166,6 +178,34 @@ class ArisanViewModel(
             repository.observeCustomMenus(ws.id, currentUserId)
         }
 
+    val notifications: StateFlow<UiState<List<ActivityNotification>>> =
+        activeWorkspace.flatMapLatest { ws ->
+            if (ws == null) flowOf(emptyList())
+            else repository.observeNotifications(ws.id, currentUserId)
+                .map { list ->
+                    val currentIds = list.map { it.id }.toSet()
+                    val previous = seenNotificationIds
+                    if (previous != null) {
+                        val linkedIds = (members.value as? UiState.Success)?.data
+                            ?.filter { it.linkedUid == currentUserId }
+                            ?.map { it.id }
+                            ?.toSet()
+                            .orEmpty()
+                        list.firstOrNull { notif ->
+                            notif.id !in previous && (
+                                notif.targetUid.isBlank() ||
+                                    notif.targetUid == currentUserId ||
+                                    (notif.targetMemberId.isNotBlank() && notif.targetMemberId in linkedIds)
+                                )
+                        }?.let { notif ->
+                            _newActivityEvent.tryEmit(notif)
+                        }
+                    }
+                    seenNotificationIds = currentIds
+                    list
+                }
+        }.toUiState("NotifVM", "Gagal memuat notifikasi.")
+
     val joinRequests: StateFlow<UiState<List<JoinRequest>>> =
         activeWorkspace.flatMapLatest { ws ->
             if (ws == null || ws.ownerId != currentUserId) flowOf(emptyList())
@@ -188,6 +228,7 @@ class ArisanViewModel(
 
     fun selectWorkspace(id: String) {
         seenAnnouncementIds = null
+        seenNotificationIds = null
         _selectedWorkspaceId.value = id
         _selectedChatThreadId.value = null
     }
@@ -198,6 +239,17 @@ class ArisanViewModel(
 
     fun notifyMessage(msg: String) {
         _snackbarMessage.tryEmit(msg)
+    }
+
+    fun updateUserProfile(
+        displayName: String,
+        phone: String,
+        photoUrl: String,
+        onDone: () -> Unit = {},
+    ) {
+        runMutation("Profil berhasil diperbarui.", onSuccess = onDone) {
+            repository.updateUserProfile(displayName, phone, photoUrl)
+        }
     }
 
     private fun runMutation(
@@ -226,6 +278,7 @@ class ArisanViewModel(
         location: String,
         arisanAmount: Long,
         seedStarter: Boolean,
+        iconUrl: String = "",
         onCreated: () -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -246,6 +299,7 @@ class ArisanViewModel(
                 arisanAmount = arisanAmount,
                 ownerName = currentUserName,
                 seedStarterData = seedStarter,
+                iconUrl = iconUrl,
             )
             _isBusy.value = false
             res.onSuccess { wsId ->
@@ -264,6 +318,7 @@ class ArisanViewModel(
         scheduleConfig: MeetingScheduleConfig,
         location: String,
         arisanAmount: Long,
+        iconUrl: String? = null,
     ) {
         val ws = activeWorkspace.value ?: return
         runMutation("Pengaturan grup & jadwal disimpan.") {
@@ -281,6 +336,7 @@ class ArisanViewModel(
                 nextMeetingHost = scheduleConfig.nextMeetingHost,
                 nextMeetingNotes = scheduleConfig.nextMeetingNotes,
                 arisanAmount = arisanAmount,
+                iconUrl = iconUrl,
             )
         }
     }
@@ -418,13 +474,26 @@ class ArisanViewModel(
         }
     }
 
+    fun setMemberClaim(member: ArisanMember, claim: Boolean) {
+        val ws = activeWorkspace.value ?: return
+        runMutation(
+            if (claim) "${member.name} ditautkan ke akun Google Anda."
+            else "Tautan ${member.name} dilepas dari akun Anda."
+        ) {
+            repository.setMemberClaim(ws.id, member.id, claim)
+        }
+    }
+
     fun markDrawReceived(draw: DrawRecord, received: Boolean, amount: Long, note: String) {
         val ws = activeWorkspace.value ?: return
+        val winnerLinkedUid = (members.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == draw.winnerMemberId }
+            ?.linkedUid.orEmpty()
         runMutation(
             if (received) "Status diperbarui: sudah diterima oleh ${draw.winnerName}."
             else "Status penerimaan ${draw.winnerName} dikembalikan ke belum diterima."
         ) {
-            repository.markDrawReceived(ws.id, draw.id, received, amount, note)
+            repository.markDrawReceived(ws, draw, received, amount, note, winnerLinkedUid)
         }
     }
 
@@ -525,10 +594,43 @@ class ArisanViewModel(
         }
     }
 
-    fun addTransaction(categoryName: String, description: String, amount: Long) {
+    fun addTransaction(categoryName: String, description: String, amount: Long, isLoan: Boolean = false) {
         val ws = activeWorkspace.value ?: return
-        runMutation("Pengeluaran dicatat di laporan transparan.") {
-            repository.addTransaction(ws, "pengeluaran", categoryName, description, amount, currentUserName)
+        runMutation(
+            if (isLoan) "Peminjaman dana dicatat & notifikasi dikirim ke anggota."
+            else "Pengeluaran dicatat & notifikasi dikirim ke anggota."
+        ) {
+            repository.addTransaction(ws, "pengeluaran", categoryName, description, amount, currentUserName, isLoan)
+        }
+    }
+
+    fun recordMemberLoan(
+        member: ArisanMember,
+        categoryName: String,
+        amount: Long,
+        note: String,
+    ) {
+        val ws = activeWorkspace.value ?: return
+        runMutation("Pinjaman ${member.name} dicatat & notifikasi dikirim.") {
+            repository.recordMemberLoan(ws, member, categoryName, amount, note, currentUserName)
+        }
+    }
+
+    fun recordLoanRepayment(
+        loan: MemberLoan,
+        repayAmount: Long,
+        note: String,
+    ) {
+        val ws = activeWorkspace.value ?: return
+        val borrowerLinkedUid = (members.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == loan.memberId }
+            ?.linkedUid.orEmpty()
+        val remainingAfter = (loan.remainingAmount - repayAmount.coerceAtLeast(0L)).coerceAtLeast(0L)
+        runMutation(
+            if (remainingAfter == 0L) "Pengembalian dicatat — Pinjaman ${loan.memberName} LUNAS (Nihil)!"
+            else "Pengembalian dicatat untuk ${loan.memberName}."
+        ) {
+            repository.recordLoanRepayment(ws, loan, repayAmount, note, currentUserName, borrowerLinkedUid)
         }
     }
 

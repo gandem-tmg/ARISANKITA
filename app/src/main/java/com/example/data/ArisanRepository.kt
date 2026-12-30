@@ -73,12 +73,17 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 throw error
             }
 
-    suspend fun ensureUserProfile(displayName: String, email: String): Result<Unit> {
+    suspend fun ensureUserProfile(
+        displayName: String,
+        email: String,
+        googlePhotoUrl: String = "",
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Belum login"))
         val path = "users/$uid"
         return try {
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
+            val cleanGooglePhoto = googlePhotoUrl.trim().take(1000)
             val isBootstrapped = email.equals("sigandem@gmail.com", ignoreCase = true) &&
                 auth.currentUser?.isEmailVerified == true
             if (!snap.exists()) {
@@ -86,11 +91,19 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                     "userId" to uid,
                     "displayName" to displayName.trim().ifBlank { "Anggota" }.take(80),
                     "email" to email.trim().take(120),
+                    "photoUrl" to cleanGooglePhoto,
                     "role" to if (isBootstrapped) "pengurus" else "anggota",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null && (it !is String || it.isNotEmpty()) }
                 docRef.set(payload).await()
+            } else if (snap.getString("photoUrl").isNullOrBlank() && cleanGooglePhoto.isNotEmpty()) {
+                docRef.update(
+                    mapOf(
+                        "photoUrl" to cleanGooglePhoto,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
             }
             if (isBootstrapped) {
                 try {
@@ -112,6 +125,34 @@ class ArisanRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserProfile(
+        displayName: String,
+        phone: String,
+        photoUrl: String,
+    ): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val cleanName = displayName.trim().ifBlank {
+            return Result.failure(IllegalArgumentException("Nama tampilan tidak boleh kosong."))
+        }.take(80)
+        val path = "users/$uid"
+        return try {
+            db.document(path).update(
+                mapOf(
+                    "displayName" to cleanName,
+                    "phone" to phone.trim().take(30),
+                    "photoUrl" to photoUrl.trim().take(1000),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -147,6 +188,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         arisanAmount: Long,
         ownerName: String,
         seedStarterData: Boolean,
+        iconUrl: String = "",
     ): Result<String> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         val cleanCode = inviteCodeRaw.uppercase(Locale.ROOT)
@@ -167,6 +209,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
             val payload = mapOf(
                 "name" to name.trim().take(100),
                 "description" to description.trim().take(300).ifBlank { null },
+                "iconUrl" to iconUrl.trim().take(1000).ifBlank { null },
                 "inviteCode" to if (cleanCode.length >= 4) cleanCode else "${cleanCode}01",
                 "meetingSchedule" to meetingSchedule.trim().ifBlank { "Setiap bulan" }.take(120),
                 "meetingLocation" to meetingLocation.trim().take(160),
@@ -231,6 +274,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         nextMeetingHost: String,
         nextMeetingNotes: String,
         arisanAmount: Long,
+        iconUrl: String? = null,
     ): Result<Unit> {
         val path = "workspaces/$workspaceId"
         return try {
@@ -259,6 +303,9 @@ class ArisanRepository(private val db: FirebaseFirestore) {
             )
             if (description.isNotBlank()) {
                 updates["description"] = description.trim().take(300)
+            }
+            if (iconUrl != null) {
+                updates["iconUrl"] = iconUrl.trim().take(1000)
             }
             db.document(path).update(updates).await()
             Result.success(Unit)
@@ -364,7 +411,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
             // Propagate memberUids across shared subcollections so member queries succeed offline & online
             val collections = listOf(
                 "members", "dues_categories", "dues_payments",
-                "transactions", "draws", "announcements", "custom_menus"
+                "transactions", "draws", "announcements", "custom_menus", "notifications", "loans"
             )
             for (col in collections) {
                 val snap = wsRef.collection(col).whereEqualTo("ownerId", uid).get().await()
@@ -471,6 +518,66 @@ class ArisanRepository(private val db: FirebaseFirestore) {
     fun observeCustomMenus(workspaceId: String, uid: String): Flow<List<CustomMenu>> =
         observeSharedCollection(workspaceId, "custom_menus", uid, CustomMenu::class.java)
             .map { list -> list.sortedBy { it.createdAt?.seconds ?: 0L } }
+
+    fun observeNotifications(workspaceId: String, uid: String): Flow<List<ActivityNotification>> =
+        observeSharedCollection(workspaceId, "notifications", uid, ActivityNotification::class.java)
+            .map { list -> list.sortedByDescending { it.createdAt?.seconds ?: 0L } }
+
+    fun observeLoans(workspaceId: String, uid: String): Flow<List<MemberLoan>> =
+        observeSharedCollection(workspaceId, "loans", uid, MemberLoan::class.java)
+            .map { list ->
+                list.sortedWith(
+                    compareBy<MemberLoan> { it.status == "lunas" }
+                        .thenByDescending { it.updatedAt?.seconds ?: 0L }
+                )
+            }
+
+    private fun buildNotificationPayload(
+        workspace: Workspace,
+        notifType: String,
+        title: String,
+        body: String,
+        targetMemberId: String = "",
+        targetMemberName: String = "",
+        targetUid: String = "",
+        amount: Long = 0L,
+    ): Map<String, Any> = buildMap {
+        put("ownerId", workspace.ownerId)
+        put("memberUids", workspace.memberUids.ifEmpty { listOf(workspace.ownerId) })
+        put("notifType", notifType)
+        put("title", title.trim().take(120))
+        put("body", body.trim().take(400))
+        if (targetMemberId.isNotBlank()) put("targetMemberId", targetMemberId.take(128))
+        if (targetMemberName.isNotBlank()) put("targetMemberName", targetMemberName.take(80))
+        if (targetUid.isNotBlank()) put("targetUid", targetUid.take(128))
+        if (amount > 0L) put("amount", amount.coerceIn(0L, 1_000_000_000L))
+        put("dateLabel", currentDateLabel())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    suspend fun setMemberClaim(
+        workspaceId: String,
+        memberId: String,
+        claim: Boolean,
+    ): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val path = "workspaces/$workspaceId/members/$memberId"
+        return try {
+            db.document(path).update(
+                mapOf(
+                    "linkedUid" to if (claim) uid else "",
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
 
     // --- MUTATIONS: MEMBERS ---
     suspend fun addMember(
@@ -673,6 +780,19 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             )
+            batch.set(
+                wsRef.collection("notifications").document(),
+                buildNotificationPayload(
+                    workspace = workspace,
+                    notifType = "undian",
+                    title = "Pemenang Arisan Putaran #$round",
+                    body = "Selamat! ${winner.name} terpilih sebagai pemenang & tuan rumah pertemuan berikutnya.",
+                    targetMemberId = winner.id,
+                    targetMemberName = winner.name,
+                    targetUid = winner.linkedUid,
+                    amount = prizeAmount,
+                )
+            )
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -705,15 +825,18 @@ class ArisanRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun markDrawReceived(
-        workspaceId: String,
-        drawId: String,
+        workspace: Workspace,
+        draw: DrawRecord,
         received: Boolean,
         receivedAmount: Long,
         note: String,
+        winnerLinkedUid: String = "",
     ): Result<Unit> {
-        val path = "workspaces/$workspaceId/draws/$drawId"
+        val wsRef = db.collection("workspaces").document(workspace.id)
+        val drawRef = wsRef.collection("draws").document(draw.id)
         return try {
             requireUserId()
+            val batch = db.batch()
             val updates = mutableMapOf<String, Any>(
                 "receivedByWinner" to received,
                 "receivedAmount" to if (received) receivedAmount.coerceIn(0L, 1_000_000_000L) else 0L,
@@ -721,12 +844,30 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                 "receivedNote" to note.trim().take(200),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
-            db.document(path).update(updates).await()
+            batch.update(drawRef, updates)
+            if (received) {
+                val amtLabel = "Rp %,d".format(java.util.Locale.forLanguageTag("id-ID"), receivedAmount.coerceAtLeast(0L))
+                batch.set(
+                    wsRef.collection("notifications").document(),
+                    buildNotificationPayload(
+                        workspace = workspace,
+                        notifType = "info",
+                        title = "Uang Arisan Diterima • Putaran #${draw.roundNumber}",
+                        body = "Uang arisan sebesar $amtLabel telah diterima oleh ${draw.winnerName}." +
+                            if (note.isNotBlank()) " ($note)" else "",
+                        targetMemberId = draw.winnerMemberId,
+                        targetMemberName = draw.winnerName,
+                        targetUid = winnerLinkedUid,
+                        amount = receivedAmount,
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            handleFirestoreError(e, OperationType.UPDATE, drawRef.path)
             Result.failure(e)
         }
     }
@@ -906,6 +1047,36 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                     batch.delete(wsRef.collection("transactions").document(legacyId))
                 }
             }
+            val amtLabel = "Rp %,d".format(java.util.Locale.forLanguageTag("id-ID"), amount.coerceAtLeast(0L))
+            val notifType = when {
+                isArisanCategory && status == "lunas" -> "arisan_lunas"
+                isArisanCategory -> "arisan_belum"
+                status == "lunas" -> "iuran_lunas"
+                else -> "iuran_belum"
+            }
+            val notifTitle = when (notifType) {
+                "arisan_lunas" -> "Arisan Lunas • ${member.name}"
+                "arisan_belum" -> "Arisan Belum Lunas • ${member.name}"
+                "iuran_lunas" -> "${category.name} Lunas • ${member.name}"
+                else -> "${category.name} Belum Lunas • ${member.name}"
+            }
+            val notifBody = when (status) {
+                "lunas" -> "Setoran ${category.name} ($period) sebesar $amtLabel untuk ${member.name} telah tercatat lunas oleh $recorderName."
+                else -> "Status ${category.name} ($period) untuk ${member.name} diubah menjadi belum lunas."
+            }
+            batch.set(
+                wsRef.collection("notifications").document(),
+                buildNotificationPayload(
+                    workspace = workspace,
+                    notifType = notifType,
+                    title = notifTitle,
+                    body = notifBody,
+                    targetMemberId = member.id,
+                    targetMemberName = member.name,
+                    targetUid = member.linkedUid,
+                    amount = amount,
+                )
+            )
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -923,29 +1094,233 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         description: String,
         amount: Long,
         recordedByName: String,
+        isLoan: Boolean = false,
     ): Result<Unit> {
-        val docRef = db.collection("workspaces").document(workspace.id).collection("transactions").document()
+        val wsRef = db.collection("workspaces").document(workspace.id)
+        val docRef = wsRef.collection("transactions").document()
         return try {
             requireUserId()
-            docRef.set(
+            val cleanDesc = description.trim().take(200)
+            val cleanCat = categoryName.trim().take(60)
+            val cleanAmount = amount.coerceIn(1L, 1_000_000_000L)
+            val looksLikeLoan = isLoan ||
+                cleanDesc.contains("pinjam", ignoreCase = true) ||
+                cleanDesc.contains("bon", ignoreCase = true)
+            val batch = db.batch()
+            batch.set(
+                docRef,
                 mapOf(
                     "ownerId" to workspace.ownerId,
                     "memberUids" to workspace.memberUids.ifEmpty { listOf(workspace.ownerId) },
                     "txType" to if (txType == "pengeluaran") "pengeluaran" else "pemasukan",
-                    "categoryName" to categoryName.trim().take(60),
-                    "description" to description.trim().take(200),
-                    "amount" to amount.coerceIn(1L, 1_000_000_000L),
+                    "categoryName" to cleanCat,
+                    "description" to cleanDesc,
+                    "amount" to cleanAmount,
                     "recordedByName" to recordedByName.trim().ifBlank { "Pengurus" }.take(80),
                     "dateLabel" to currentDateLabel(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+            )
+            if (txType == "pengeluaran") {
+                val amtLabel = "Rp %,d".format(java.util.Locale.forLanguageTag("id-ID"), cleanAmount)
+                batch.set(
+                    wsRef.collection("notifications").document(),
+                    buildNotificationPayload(
+                        workspace = workspace,
+                        notifType = if (looksLikeLoan) "peminjaman" else "pengeluaran",
+                        title = if (looksLikeLoan) "Peminjaman Dana • $cleanCat" else "Penggunaan Dana • $cleanCat",
+                        body = "$cleanDesc ($amtLabel) dicatat oleh $recordedByName.",
+                        amount = cleanAmount,
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordMemberLoan(
+        workspace: Workspace,
+        member: ArisanMember,
+        categoryName: String,
+        amount: Long,
+        note: String,
+        recordedByName: String,
+    ): Result<Unit> {
+        val wsRef = db.collection("workspaces").document(workspace.id)
+        val loanRef = wsRef.collection("loans").document()
+        val txRef = wsRef.collection("transactions").document()
+        val cleanAmount = amount.coerceIn(1L, 1_000_000_000L)
+        val cleanCat = categoryName.trim().take(60)
+        val cleanNote = note.trim().take(200)
+        val cleanRecorder = recordedByName.trim().ifBlank { "Pengurus" }.take(80)
+        val dateLbl = currentDateLabel()
+        val memberUidsList = workspace.memberUids.ifEmpty { listOf(workspace.ownerId) }
+        val amtLabel = "Rp %,d".format(Locale.forLanguageTag("id-ID"), cleanAmount)
+
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            val loanPayload = mapOf(
+                "ownerId" to workspace.ownerId,
+                "memberUids" to memberUidsList,
+                "memberId" to member.id,
+                "memberName" to member.name.trim().take(80),
+                "categoryName" to cleanCat,
+                "principalAmount" to cleanAmount,
+                "returnedAmount" to 0L,
+                "remainingAmount" to cleanAmount,
+                "status" to "aktif",
+                "note" to cleanNote.ifBlank { null },
+                "dateLabel" to dateLbl,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            batch.set(loanRef, loanPayload)
+
+            val txDesc = buildString {
+                append("Pinjaman ${member.name}")
+                if (cleanNote.isNotBlank()) append(" ($cleanNote)")
+            }.take(200)
+            batch.set(
+                txRef,
+                mapOf(
+                    "ownerId" to workspace.ownerId,
+                    "memberUids" to memberUidsList,
+                    "txType" to "pengeluaran",
+                    "categoryName" to cleanCat,
+                    "description" to txDesc,
+                    "amount" to cleanAmount,
+                    "recordedByName" to cleanRecorder,
+                    "dateLabel" to dateLbl,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+
+            val notifBody = buildString {
+                append("${member.name} meminjam $amtLabel dari $cleanCat")
+                if (cleanNote.isNotBlank()) append(" ($cleanNote)")
+                append(". Kekurangan yang harus dilunasi: $amtLabel.")
+            }
+            batch.set(
+                wsRef.collection("notifications").document(),
+                buildNotificationPayload(
+                    workspace = workspace,
+                    notifType = "peminjaman",
+                    title = "Peminjaman Dana • ${member.name}",
+                    body = notifBody,
+                    targetMemberId = member.id,
+                    targetMemberName = member.name,
+                    targetUid = member.linkedUid,
+                    amount = cleanAmount,
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, loanRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordLoanRepayment(
+        workspace: Workspace,
+        loan: MemberLoan,
+        repayAmount: Long,
+        note: String,
+        recordedByName: String,
+        borrowerLinkedUid: String,
+    ): Result<Unit> {
+        val wsRef = db.collection("workspaces").document(workspace.id)
+        val loanRef = wsRef.collection("loans").document(loan.id)
+        val txRef = wsRef.collection("transactions").document()
+        val maxPayable = loan.remainingAmount.coerceAtLeast(0L)
+        if (maxPayable <= 0L) {
+            return Result.failure(IllegalStateException("Pinjaman ini sudah lunas (nihil)."))
+        }
+        val cleanPay = repayAmount.coerceIn(1L, maxPayable)
+        val newReturned = (loan.returnedAmount + cleanPay).coerceAtMost(loan.principalAmount)
+        val newRemaining = (loan.principalAmount - newReturned).coerceAtLeast(0L)
+        val newStatus = if (newRemaining == 0L) "lunas" else "aktif"
+        val cleanNote = note.trim().take(200)
+        val cleanRecorder = recordedByName.trim().ifBlank { "Pengurus" }.take(80)
+        val dateLbl = currentDateLabel()
+        val memberUidsList = workspace.memberUids.ifEmpty { listOf(workspace.ownerId) }
+        val payLabel = "Rp %,d".format(Locale.forLanguageTag("id-ID"), cleanPay)
+        val remLabel = "Rp %,d".format(Locale.forLanguageTag("id-ID"), newRemaining)
+
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            val updates = mutableMapOf<String, Any>(
+                "memberUids" to memberUidsList,
+                "returnedAmount" to newReturned,
+                "remainingAmount" to newRemaining,
+                "status" to newStatus,
+                "lastReturnDateLabel" to dateLbl,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (cleanNote.isNotBlank()) updates["note"] = cleanNote
+            batch.update(loanRef, updates)
+
+            val txDesc = buildString {
+                append("Pengembalian pinjaman ${loan.memberName}")
+                if (cleanNote.isNotBlank()) append(" ($cleanNote)")
+            }.take(200)
+            batch.set(
+                txRef,
+                mapOf(
+                    "ownerId" to workspace.ownerId,
+                    "memberUids" to memberUidsList,
+                    "txType" to "pemasukan",
+                    "categoryName" to loan.categoryName,
+                    "description" to txDesc,
+                    "amount" to cleanPay,
+                    "recordedByName" to cleanRecorder,
+                    "dateLabel" to dateLbl,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+
+            val notifTitle = if (newRemaining == 0L) {
+                "Pinjaman Lunas (Nihil) • ${loan.memberName}"
+            } else {
+                "Pengembalian Pinjaman • ${loan.memberName}"
+            }
+            val notifBody = if (newRemaining == 0L) {
+                "Pengembalian $payLabel untuk ${loan.memberName} (${loan.categoryName}) diterima oleh $cleanRecorder. Kekurangan: Nihil (Lunas)."
+            } else {
+                "Pengembalian $payLabel untuk ${loan.memberName} (${loan.categoryName}) diterima. Kekurangan yang harus dilunasi: $remLabel."
+            }
+            batch.set(
+                wsRef.collection("notifications").document(),
+                buildNotificationPayload(
+                    workspace = workspace,
+                    notifType = "pengembalian",
+                    title = notifTitle,
+                    body = notifBody,
+                    targetMemberId = loan.memberId,
+                    targetMemberName = loan.memberName,
+                    targetUid = borrowerLinkedUid,
+                    amount = newRemaining,
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, loanRef.path)
             Result.failure(e)
         }
     }

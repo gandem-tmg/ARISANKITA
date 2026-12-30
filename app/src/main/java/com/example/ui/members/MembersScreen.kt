@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -65,9 +66,12 @@ import com.example.ui.components.treasurerCategoryNames
 @Composable
 fun MembersScreen(
     isOwner: Boolean,
+    currentUserId: String,
     members: List<ArisanMember>,
     categories: List<DuesCategory>,
     joinRequests: List<JoinRequest>,
+    onOpenClaimMembers: () -> Unit,
+    onToggleClaim: (member: ArisanMember, claim: Boolean) -> Unit,
     onAddMember: (
         name: String,
         contactLabel: String,
@@ -177,6 +181,53 @@ fun MembersScreen(
             }
 
             item {
+                val myLinked = remember(members, currentUserId) {
+                    members.filter { it.linkedUid == currentUserId }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.ManageAccounts,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Nama Anggota Milik Akun Saya",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = if (myLinked.isNotEmpty()) {
+                                    "Terhubung (${myLinked.size}): " + myLinked.joinToString(", ") { it.name }
+                                } else {
+                                    "Pilih 1 atau lebih nama anggota agar notifikasi arisan & iuran masuk ke akun Anda."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenClaimMembers,
+                            modifier = Modifier.testTag("members_claim_banner_button")
+                        ) {
+                            Text(if (myLinked.isEmpty()) "Pilih" else "Atur")
+                        }
+                    }
+                }
+            }
+
+            item {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -262,6 +313,20 @@ fun MembersScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
+                                    if (member.linkedUid == currentUserId) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                "Saya",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     if (member.isCommitteeMember()) {
                                         Surface(
                                             color = if (member.committeeRole == "bendahara") MaterialTheme.colorScheme.secondaryContainer
@@ -353,6 +418,14 @@ fun MembersScreen(
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                }
+                            } else if (member.linkedUid.isBlank() || member.linkedUid == currentUserId) {
+                                val isMine = member.linkedUid == currentUserId
+                                TextButton(
+                                    onClick = { onToggleClaim(member, !isMine) },
+                                    modifier = Modifier.testTag("member_claim_toggle_${member.id}")
+                                ) {
+                                    Text(if (isMine) "Lepas" else "Ini Saya")
                                 }
                             }
                         }

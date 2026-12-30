@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
@@ -65,6 +66,7 @@ import com.example.data.DrawRecord
 import com.example.data.DuesCategory
 import com.example.data.DuesPayment
 import com.example.data.FinanceTransaction
+import com.example.data.MemberLoan
 import com.example.data.Workspace
 import com.example.ui.components.CategorySlice
 import com.example.ui.components.EmptyStateCard
@@ -83,8 +85,11 @@ fun FinanceScreen(
     categories: List<DuesCategory>,
     payments: List<DuesPayment>,
     transactions: List<FinanceTransaction>,
+    loans: List<MemberLoan> = emptyList(),
     draws: List<DrawRecord>,
-    onAddExpense: (categoryName: String, description: String, amount: Long) -> Unit,
+    onAddExpense: (categoryName: String, description: String, amount: Long, isLoan: Boolean) -> Unit,
+    onRecordLoan: (member: ArisanMember, categoryName: String, amount: Long, note: String) -> Unit = { _, _, _, _ -> },
+    onRecordLoanRepayment: (loan: MemberLoan, repayAmount: Long, note: String) -> Unit = { _, _, _ -> },
     onUpdateArisanAmount: (newAmount: Long, arisanCategoryId: String?) -> Unit,
     onMarkDrawReceived: (draw: DrawRecord, received: Boolean, amount: Long, note: String) -> Unit,
     onNavigateDraw: () -> Unit,
@@ -103,6 +108,7 @@ fun FinanceScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddTxDialog by remember { mutableStateOf(false) }
     var showAddCatDialog by remember { mutableStateOf(false) }
+    var showFabLoanDialog by remember { mutableStateOf(false) }
     var customPayTarget by remember { mutableStateOf<Pair<ArisanMember, DuesPayment?>?>(null) }
 
     var activePeriod by remember(
@@ -171,7 +177,11 @@ fun FinanceScreen(
             if (isOwner && selectedTab != 2) {
                 FloatingActionButton(
                     onClick = {
-                        if (selectedTab == 0) showAddTxDialog = true else showAddCatDialog = true
+                        when (selectedTab) {
+                            0 -> showAddTxDialog = true
+                            1 -> showAddCatDialog = true
+                            3 -> showFabLoanDialog = true
+                        }
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -179,7 +189,11 @@ fun FinanceScreen(
                 ) {
                     Icon(
                         Icons.Outlined.Add,
-                        contentDescription = if (selectedTab == 0) "Catat pengeluaran" else "Tambah kategori iuran"
+                        contentDescription = when (selectedTab) {
+                            0 -> "Catat kas atau pinjaman"
+                            3 -> "Catat pinjaman anggota"
+                            else -> "Tambah kategori iuran"
+                        }
                     )
                 }
             }
@@ -205,6 +219,12 @@ fun FinanceScreen(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     text = { Text("Arisan", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Pinjaman", maxLines = 1) },
+                    modifier = Modifier.testTag("finance_tab_pinjaman")
                 )
             }
 
@@ -499,7 +519,7 @@ fun FinanceScreen(
                         }
                     }
                 }
-            } else {
+            } else if (selectedTab == 2) {
                 // Tab 2: Catatan Arisan (terpisah dari Laporan Transparan)
                 ArisanNotesTab(
                     workspace = workspace,
@@ -523,84 +543,211 @@ fun FinanceScreen(
                     onMarkDrawReceived = onMarkDrawReceived,
                     onNavigateDraw = onNavigateDraw,
                 )
+            } else {
+                // Tab 3: Pinjaman & Pengembalian Anggota
+                LoansTab(
+                    isOwner = isOwner,
+                    members = members,
+                    nonArisanCategories = nonArisanCategories,
+                    loans = loans,
+                    onRecordLoan = onRecordLoan,
+                    onRecordRepayment = onRecordLoanRepayment,
+                )
             }
         }
     }
 
+    if (showFabLoanDialog) {
+        RecordLoanDialog(
+            members = members,
+            nonArisanCategories = nonArisanCategories,
+            onSave = { member, cat, amt, note ->
+                onRecordLoan(member, cat, amt, note)
+                showFabLoanDialog = false
+            },
+            onDismiss = { showFabLoanDialog = false }
+        )
+    }
+
     if (showAddTxDialog) {
+        val activeLoans = remember(loans) { loans.filter { it.remainingAmount > 0L } }
+        var txMode by remember { mutableIntStateOf(0) } // 0 = Penggunaan, 1 = Peminjaman, 2 = Pengembalian
         var catName by remember(nonArisanCategories) { mutableStateOf(nonArisanCategories.firstOrNull()?.name.orEmpty()) }
+        var selectedLoanMember by remember { mutableStateOf<ArisanMember?>(null) }
+        var selectedRepayLoan by remember { mutableStateOf<MemberLoan?>(null) }
         var desc by remember { mutableStateOf("") }
         var amountText by remember { mutableStateOf("") }
+        val amt = amountText.toLongOrNull() ?: 0L
+
         AlertDialog(
             onDismissRequest = { showAddTxDialog = false },
-            title = { Text("Catat Pengeluaran Kas") },
+            title = {
+                Text(
+                    when (txMode) {
+                        1 -> "Catat Peminjaman Dana"
+                        2 -> "Catat Pengembalian Pinjaman"
+                        else -> "Catat Penggunaan Dana"
+                    }
+                )
+            },
             text = {
                 @OptIn(ExperimentalLayoutApi::class)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        text = "Pemasukan otomatis masuk dari Catatan Iuran (non-arisan). Pilih kategori untuk mencatat pengeluaran kas.",
+                        text = when (txMode) {
+                            1 -> "Ketik nama anggota peminjam. Notifikasi kekurangan pinjaman dikirim otomatis ke akun terkait."
+                            2 -> "Ketik nama peminjam yang mengembalikan dana. Status akan diperbarui menjadi Lunas (Nihil) atau sisa kekurangannya."
+                            else -> "Setiap penggunaan dana dari iuran otomatis masuk laporan dan mengirim notifikasi ke grup."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (nonArisanCategories.isEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Belum ada kategori di Catatan Iuran (non-arisan). Tambahkan jenis iuran terlebih dahulu sebelum mencatat pengeluaran.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(10.dp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = txMode == 0,
+                            onClick = { txMode = 0 },
+                            label = { Text("Penggunaan") },
+                            modifier = Modifier.testTag("expense_type_usage_chip")
+                        )
+                        FilterChip(
+                            selected = txMode == 1,
+                            onClick = { txMode = 1 },
+                            label = { Text("Peminjaman") },
+                            modifier = Modifier.testTag("expense_type_loan_chip")
+                        )
+                        FilterChip(
+                            selected = txMode == 2,
+                            onClick = { txMode = 2 },
+                            label = { Text("Pengembalian") },
+                            modifier = Modifier.testTag("expense_type_repay_chip")
+                        )
+                    }
+
+                    if (txMode == 2) {
+                        ActiveLoanAutocompleteField(
+                            activeLoans = activeLoans,
+                            selectedLoan = selectedRepayLoan,
+                            onSelectLoan = { picked ->
+                                selectedRepayLoan = picked
+                                amountText = ""
+                            }
+                        )
+                        val curLoan = selectedRepayLoan
+                        if (curLoan != null) {
+                            FilterChip(
+                                selected = amt == curLoan.remainingAmount,
+                                onClick = { amountText = curLoan.remainingAmount.toString() },
+                                label = { Text("Lunasi Semua (${formatRupiah(curLoan.remainingAmount)})") }
+                            )
+                            OutlinedTextField(
+                                value = amountText,
+                                onValueChange = { amountText = it.filter(Char::isDigit).take(10) },
+                                label = { Text("Nominal Pengembalian (Rp)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                isError = amt > curLoan.remainingAmount,
+                                supportingText = {
+                                    when {
+                                        amt > curLoan.remainingAmount ->
+                                            Text("Melebihi sisa kekurangan (${formatRupiah(curLoan.remainingAmount)})")
+                                        amt > 0L && amt == curLoan.remainingAmount ->
+                                            Text("Kekurangan menjadi: Nihil (Lunas)", color = MaterialTheme.colorScheme.primary)
+                                        amt > 0L ->
+                                            Text("Sisa kekurangan: ${formatRupiah(curLoan.remainingAmount - amt)}")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = desc,
+                                onValueChange = { desc = it.take(180) },
+                                label = { Text("Catatan (opsional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     } else {
-                        Text(
-                            text = "Kategori (sesuai Catatan Iuran)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            nonArisanCategories.forEach { cat ->
-                                FilterChip(
-                                    selected = catName == cat.name,
-                                    onClick = { catName = cat.name },
-                                    label = { Text(cat.name) },
-                                    modifier = Modifier.testTag("expense_cat_chip_${cat.id}")
+                        if (txMode == 1) {
+                            MemberAutocompleteField(
+                                members = members,
+                                selectedMember = selectedLoanMember,
+                                onSelectMember = { selectedLoanMember = it }
+                            )
+                        }
+                        if (nonArisanCategories.isEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Belum ada kategori di Catatan Iuran (non-arisan). Tambahkan jenis iuran terlebih dahulu sebelum mencatat pengeluaran.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
                                 )
                             }
+                        } else {
+                            Text(
+                                text = "Kategori (sesuai Catatan Iuran)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                nonArisanCategories.forEach { cat ->
+                                    FilterChip(
+                                        selected = catName == cat.name,
+                                        onClick = { catName = cat.name },
+                                        label = { Text(cat.name) },
+                                        modifier = Modifier.testTag("expense_cat_chip_${cat.id}")
+                                    )
+                                }
+                            }
                         }
+                        OutlinedTextField(
+                            value = desc,
+                            onValueChange = { desc = it.take(200) },
+                            label = { Text(if (txMode == 1) "Keperluan / Catatan (opsional)" else "Keterangan Penggunaan") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it.filter(Char::isDigit).take(10) },
+                            label = { Text("Nominal (Rp)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                    OutlinedTextField(
-                        value = desc,
-                        onValueChange = { desc = it.take(200) },
-                        label = { Text("Keterangan Pengeluaran") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it.filter(Char::isDigit).take(10) },
-                        label = { Text("Nominal (Rp)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             },
             confirmButton = {
-                val amt = amountText.toLongOrNull() ?: 0L
+                val canSave = when (txMode) {
+                    1 -> selectedLoanMember != null && nonArisanCategories.isNotEmpty() && catName.isNotBlank() && amt > 0L
+                    2 -> selectedRepayLoan != null && amt in 1L..(selectedRepayLoan?.remainingAmount ?: 0L)
+                    else -> nonArisanCategories.isNotEmpty() && catName.isNotBlank() && desc.isNotBlank() && amt > 0L
+                }
                 Button(
                     onClick = {
-                        onAddExpense(catName, desc, amt)
+                        when (txMode) {
+                            1 -> selectedLoanMember?.let { onRecordLoan(it, catName, amt, desc) }
+                            2 -> selectedRepayLoan?.let { onRecordLoanRepayment(it, amt, desc) }
+                            else -> onAddExpense(catName, desc, amt, false)
+                        }
                         showAddTxDialog = false
                     },
-                    enabled = nonArisanCategories.isNotEmpty() && catName.isNotBlank() && desc.isNotBlank() && amt > 0L,
+                    enabled = canSave,
                     modifier = Modifier.testTag("expense_save_button")
                 ) { Text("Simpan") }
             },

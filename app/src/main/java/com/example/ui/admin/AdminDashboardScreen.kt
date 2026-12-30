@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,7 +58,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.ArisanMember
 import com.example.data.CustomMenu
+import com.example.data.DrawRecord
 import com.example.data.DuesCategory
 import com.example.data.FcmTopicHelper
 import com.example.data.FinanceTransaction
@@ -76,7 +80,11 @@ import com.example.data.Workspace
 import com.example.ui.components.AnimatedCountText
 import com.example.ui.components.AnimatedRupiahText
 import com.example.ui.components.CommitteeRoleEditor
+import com.example.ui.components.GroupIcon
+import com.example.ui.components.GroupIconPickerSection
 import com.example.ui.components.GroupQrDialog
+import com.example.ui.components.savePickedGroupIconToInternalStorage
+import com.example.ui.components.MeetingInvitationDialog
 import com.example.ui.components.MeetingScheduleConfig
 import com.example.ui.components.MeetingScheduleEditor
 import com.example.ui.components.formatMeetingDate
@@ -93,9 +101,10 @@ fun AdminDashboardScreen(
     members: List<ArisanMember>,
     categories: List<DuesCategory>,
     transactions: List<FinanceTransaction>,
+    draws: List<DrawRecord>,
     customMenus: List<CustomMenu>,
     joinRequests: List<JoinRequest>,
-    onUpdateSettings: (name: String, desc: String, scheduleConfig: MeetingScheduleConfig, location: String, amount: Long) -> Unit,
+    onUpdateSettings: (name: String, desc: String, scheduleConfig: MeetingScheduleConfig, location: String, amount: Long, iconUrl: String?) -> Unit,
     onAdvanceNextMeeting: () -> Unit,
     onUpdateMemberSettings: (
         member: ArisanMember,
@@ -114,6 +123,7 @@ fun AdminDashboardScreen(
     onOpenNewWorkspace: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val balance = remember(transactions) {
         transactions.sumOf { if (it.txType == "pemasukan") it.amount else -it.amount }
     }
@@ -123,6 +133,7 @@ fun AdminDashboardScreen(
     var showAddCategory by remember { mutableStateOf(false) }
     var showBroadcast by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showInviteDialog by remember { mutableStateOf(false) }
     var showCommitteePicker by remember { mutableStateOf(false) }
     var editingCommitteeMember by remember { mutableStateOf<ArisanMember?>(null) }
     var notifGranted by remember { mutableStateOf(LocalNotificationHelper.canPostNotifications(context)) }
@@ -197,7 +208,28 @@ fun AdminDashboardScreen(
                 modifier = Modifier.fillMaxWidth().scrollReveal(index = 1)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(workspace.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GroupIcon(
+                            iconUrl = workspace.iconUrl,
+                            groupName = workspace.name,
+                            sizeDp = 46,
+                            showBorder = true
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(workspace.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (workspace.description.isNotBlank()) {
+                                Text(
+                                    workspace.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
                     val freqText = frequencyDisplayLabel(
                         workspace.meetingFrequency,
                         workspace.meetingInterval,
@@ -255,6 +287,14 @@ fun AdminDashboardScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Pengumuman")
                         }
+                    }
+                    Button(
+                        onClick = { showInviteDialog = true },
+                        modifier = Modifier.fillMaxWidth().testTag("admin_share_invitation_button")
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Undang Pertemuan ke WhatsApp")
                     }
                     OutlinedButton(
                         onClick = {
@@ -653,14 +693,28 @@ fun AdminDashboardScreen(
         var scheduleConfig by remember(workspace) { mutableStateOf(workspace.toMeetingConfig()) }
         var location by remember(workspace) { mutableStateOf(workspace.meetingLocation) }
         var amtText by remember(workspace) { mutableStateOf(workspace.arisanAmount.toString()) }
+        var iconUrl by remember(workspace) { mutableStateOf(workspace.iconUrl) }
+        var pendingIconUri by remember { mutableStateOf<Uri?>(null) }
+        var savingIcon by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { showEditWorkspace = false },
+            onDismissRequest = { if (!savingIcon) showEditWorkspace = false },
             title = { Text("Ubah Grup & Jadwal") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    GroupIconPickerSection(
+                        currentIconUrl = iconUrl,
+                        pendingUri = pendingIconUri,
+                        groupName = name,
+                        enabled = !savingIcon,
+                        onPickUri = { pendingIconUri = it },
+                        onResetDefault = {
+                            pendingIconUri = null
+                            iconUrl = ""
+                        }
+                    )
                     OutlinedTextField(value = name, onValueChange = { name = it.take(100) }, label = { Text("Nama Grup") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = desc, onValueChange = { desc = it.take(280) }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = location, onValueChange = { location = it.take(160) }, label = { Text("Lokasi Pertemuan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -681,13 +735,37 @@ fun AdminDashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateSettings(name, desc, scheduleConfig, location, amtText.toLongOrNull() ?: workspace.arisanAmount)
-                        showEditWorkspace = false
+                        val picked = pendingIconUri
+                        val targetAmount = amtText.toLongOrNull() ?: workspace.arisanAmount
+                        if (picked != null) {
+                            savingIcon = true
+                            scope.launch {
+                                val savedPath = savePickedGroupIconToInternalStorage(context, workspace.id, picked)
+                                savingIcon = false
+                                onUpdateSettings(
+                                    name,
+                                    desc,
+                                    scheduleConfig,
+                                    location,
+                                    targetAmount,
+                                    savedPath ?: iconUrl
+                                )
+                                showEditWorkspace = false
+                            }
+                        } else {
+                            onUpdateSettings(name, desc, scheduleConfig, location, targetAmount, iconUrl)
+                            showEditWorkspace = false
+                        }
                     },
-                    enabled = name.trim().length >= 2 && scheduleConfig.scheduleLabel.isNotBlank() && location.isNotBlank()
-                ) { Text("Simpan") }
+                    enabled = !savingIcon && name.trim().length >= 2 && scheduleConfig.scheduleLabel.isNotBlank() && location.isNotBlank()
+                ) { Text(if (savingIcon) "Menyimpan..." else "Simpan") }
             },
-            dismissButton = { TextButton(onClick = { showEditWorkspace = false }) { Text("Batal") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { showEditWorkspace = false },
+                    enabled = !savingIcon
+                ) { Text("Batal") }
+            }
         )
     }
 
@@ -833,6 +911,15 @@ fun AdminDashboardScreen(
         GroupQrDialog(
             workspace = workspace,
             onDismiss = { showQrDialog = false }
+        )
+    }
+
+    if (showInviteDialog) {
+        MeetingInvitationDialog(
+            workspace = workspace,
+            categories = categories,
+            draws = draws,
+            onDismiss = { showInviteDialog = false }
         )
     }
 }

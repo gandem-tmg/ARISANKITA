@@ -9,6 +9,7 @@
         "displayName": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
+        "photoUrl": { "type": "string" },
         "role": { "type": "string", "enum": ["pengurus", "anggota"] },
         "activeWorkspaceId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
@@ -48,6 +49,7 @@
       "properties": {
         "name": { "type": "string" },
         "description": { "type": "string" },
+        "iconUrl": { "type": "string" },
         "inviteCode": { "type": "string" },
         "meetingSchedule": { "type": "string" },
         "meetingLocation": { "type": "string" },
@@ -255,6 +257,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["memberUid", "ownerId", "senderUid", "senderName", "senderRole", "text", "createdAt", "updatedAt"]
+    },
+    "ActivityNotification": {
+      "title": "ActivityNotification",
+      "description": "Notifikasi aktivitas grup dan status pembayaran arisan/iuran untuk akun Google tertaut.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "notifType": { "type": "string", "enum": ["arisan_lunas", "arisan_belum", "iuran_lunas", "iuran_belum", "pengeluaran", "peminjaman", "pengembalian", "undian", "info"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "targetMemberId": { "type": "string" },
+        "targetMemberName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "amount": { "type": "integer" },
+        "dateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "notifType", "title", "body", "dateLabel", "createdAt", "updatedAt"]
+    },
+    "MemberLoan": {
+      "title": "MemberLoan",
+      "description": "Catatan peminjaman dan pengembalian dana iuran oleh anggota.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "principalAmount": { "type": "integer" },
+        "returnedAmount": { "type": "integer" },
+        "remainingAmount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["aktif", "lunas"] },
+        "note": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "lastReturnDateLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "memberUids", "memberId", "memberName", "categoryName", "principalAmount", "returnedAmount", "remainingAmount", "status", "dateLabel", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -317,6 +361,14 @@
     "/workspaces/{workspaceId}/chat_threads/{threadId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Pesan dalam thread chat."
+    },
+    "/workspaces/{workspaceId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/ActivityNotification" },
+      "description": "Feed notifikasi pembayaran dan aktivitas grup."
+    },
+    "/workspaces/{workspaceId}/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/MemberLoan" },
+      "description": "Catatan peminjaman dan pengembalian dana anggota."
     }
   }
 }
