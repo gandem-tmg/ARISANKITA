@@ -1159,18 +1159,22 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         mandatory: Boolean,
         categoryType: String,
         description: String,
+        entryMode: String = "per_member",
     ): Result<Unit> {
         val docRef = db.collection("workspaces").document(workspace.id).collection("dues_categories").document()
         return try {
             requireUserId()
+            val safeEntryMode = if (entryMode == "treasurer_total") "treasurer_total" else "per_member"
+            val effectiveCustom = customAmount || safeEntryMode == "treasurer_total"
             val payload = mapOf(
                 "ownerId" to workspace.ownerId,
                 "memberUids" to workspace.memberUids.ifEmpty { listOf(workspace.ownerId) },
                 "name" to name.trim().take(60),
-                "defaultAmount" to if (customAmount) 0L else defaultAmount.coerceIn(0L, 100_000_000L),
-                "customAmount" to customAmount,
+                "defaultAmount" to if (effectiveCustom) 0L else defaultAmount.coerceIn(0L, 100_000_000L),
+                "customAmount" to effectiveCustom,
+                "entryMode" to safeEntryMode,
                 "mandatory" to mandatory,
-                "categoryType" to categoryType,
+                "categoryType" to if (safeEntryMode == "treasurer_total" && categoryType == "arisan") "kas" else categoryType,
                 "description" to description.trim().take(200).ifBlank { null },
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
@@ -1337,6 +1341,7 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         amount: Long,
         recordedByName: String,
         isLoan: Boolean = false,
+        notifyOnIncome: Boolean = false,
     ): Result<Unit> {
         val wsRef = db.collection("workspaces").document(workspace.id)
         val docRef = wsRef.collection("transactions").document()
@@ -1372,6 +1377,18 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                         workspace = workspace,
                         notifType = if (looksLikeLoan) "peminjaman" else "pengeluaran",
                         title = if (looksLikeLoan) "Peminjaman Dana • $cleanCat" else "Penggunaan Dana • $cleanCat",
+                        body = "$cleanDesc ($amtLabel) dicatat oleh $recordedByName.",
+                        amount = cleanAmount,
+                    )
+                )
+            } else if (notifyOnIncome) {
+                val amtLabel = "Rp %,d".format(java.util.Locale.forLanguageTag("id-ID"), cleanAmount)
+                batch.set(
+                    wsRef.collection("notifications").document(),
+                    buildNotificationPayload(
+                        workspace = workspace,
+                        notifType = "iuran_lunas",
+                        title = "Iuran Masuk • $cleanCat",
                         body = "$cleanDesc ($amtLabel) dicatat oleh $recordedByName.",
                         amount = cleanAmount,
                     )

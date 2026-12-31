@@ -556,10 +556,11 @@ class ArisanViewModel(
         mandatory: Boolean,
         categoryType: String,
         description: String,
+        entryMode: String = "per_member",
     ) {
         val ws = activeWorkspace.value ?: return
         runMutation("Kategori iuran \"$name\" ditambahkan.") {
-            repository.addDuesCategory(ws, name, defaultAmount, customAmount, mandatory, categoryType, description)
+            repository.addDuesCategory(ws, name, defaultAmount, customAmount, mandatory, categoryType, description, entryMode)
         }
     }
 
@@ -646,6 +647,23 @@ class ArisanViewModel(
             else "Pengeluaran dicatat & notifikasi dikirim ke anggota."
         ) {
             repository.addTransaction(ws, "pengeluaran", categoryName, description, amount, currentUserName, isLoan)
+        }
+    }
+
+    fun addDirectDuesIncome(category: DuesCategory, description: String, amount: Long) {
+        val ws = activeWorkspace.value ?: return
+        val desc = description.trim().ifBlank { "Setoran ${category.name}" }
+        runMutation("Pemasukan ${category.name} tercatat & masuk laporan transparan!") {
+            repository.addTransaction(
+                workspace = ws,
+                txType = "pemasukan",
+                categoryName = category.name,
+                description = desc,
+                amount = amount,
+                recordedByName = currentUserName,
+                isLoan = false,
+                notifyOnIncome = true,
+            )
         }
     }
 

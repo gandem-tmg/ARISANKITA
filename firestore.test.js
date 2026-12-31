@@ -722,3 +722,55 @@ test("User joins workspace as group member only and must claim a pre-arranged na
   );
 });
 
+test("DuesCategory entryMode treasurer_total is allowed for owner and rejects invalid values", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const ts = nowPast();
+  const catsCol = adminDb.collection("workspaces").doc(WORKSPACE_ID).collection("dues_categories");
+
+  await assertSucceeds(
+    catsCol.doc("cat_infaq").set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      name: "Kotak Infaq",
+      defaultAmount: 0,
+      customAmount: true,
+      entryMode: "treasurer_total",
+      mandatory: false,
+      categoryType: "sosial",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(
+    catsCol.doc("cat_bad").set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      name: "Invalid Mode",
+      defaultAmount: 0,
+      customAmount: true,
+      entryMode: "unknown_mode",
+      mandatory: false,
+      categoryType: "sosial",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(
+    memberDb.collection("workspaces").doc(WORKSPACE_ID).collection("dues_categories").doc("cat_hack").set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID],
+      name: "Unauthorized Cat",
+      defaultAmount: 0,
+      customAmount: true,
+      entryMode: "treasurer_total",
+      mandatory: false,
+      categoryType: "kas",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});

@@ -82,6 +82,7 @@ import com.example.data.FinanceTransaction
 import com.example.data.JoinRequest
 import com.example.data.LocalNotificationHelper
 import com.example.data.Workspace
+import com.example.data.isTreasurerTotalMode
 import com.example.ui.components.AnimatedCountText
 import com.example.ui.components.AnimatedRupiahText
 import com.example.ui.components.CommitteeRoleEditor
@@ -121,7 +122,7 @@ fun AdminDashboardScreen(
         committeeRole: String,
         treasurerCategoryIds: List<String>,
     ) -> Unit,
-    onAddCategory: (name: String, amount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String) -> Unit,
+    onAddCategory: (name: String, amount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String, entryMode: String) -> Unit,
     onDeleteCategory: (DuesCategory) -> Unit,
     onAddCustomMenu: (title: String, subtitle: String, content: String, iconKey: String, menuType: String) -> Unit,
     onDeleteCustomMenu: (CustomMenu) -> Unit,
@@ -611,7 +612,13 @@ fun AdminDashboardScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(cat.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            "${if (cat.customAmount) "Nominal custom" else formatRupiah(cat.defaultAmount)} • ${if (cat.mandatory) "Wajib" else "Sukarela"} • ${cat.categoryType.uppercase()}",
+                            "${
+                                when {
+                                    cat.isTreasurerTotalMode() -> "Input bendahara"
+                                    cat.customAmount -> "Nominal custom"
+                                    else -> formatRupiah(cat.defaultAmount)
+                                }
+                            } • ${if (cat.mandatory) "Wajib" else "Sukarela"} • ${cat.categoryType.uppercase()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -888,39 +895,86 @@ fun AdminDashboardScreen(
 
     if (showAddCategory) {
         var name by remember { mutableStateOf("") }
+        var entryMode by remember { mutableStateOf("per_member") }
         var isCustomAmount by remember { mutableStateOf(false) }
         var amtText by remember { mutableStateOf("25000") }
         var mandatory by remember { mutableStateOf(true) }
         var type by remember { mutableStateOf("sosial") }
         var desc by remember { mutableStateOf("") }
+        val isTreasurerTotal = entryMode == "treasurer_total"
         AlertDialog(
             onDismissRequest = { showAddCategory = false },
             title = { Text("Tambah Jenis Iuran") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Nama Iuran") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !isCustomAmount, onClick = { isCustomAmount = false }, label = { Text("Nominal Tetap") })
-                        FilterChip(selected = isCustomAmount, onClick = { isCustomAmount = true }, label = { Text("Custom / Berbeda") })
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !isTreasurerTotal && !isCustomAmount,
+                            onClick = {
+                                entryMode = "per_member"
+                                isCustomAmount = false
+                            },
+                            label = { Text("Nominal Tetap") }
+                        )
+                        FilterChip(
+                            selected = !isTreasurerTotal && isCustomAmount,
+                            onClick = {
+                                entryMode = "per_member"
+                                isCustomAmount = true
+                            },
+                            label = { Text("Custom / Berbeda") }
+                        )
+                        FilterChip(
+                            selected = isTreasurerTotal,
+                            onClick = {
+                                entryMode = "treasurer_total"
+                                isCustomAmount = true
+                                mandatory = false
+                                if (type == "arisan") type = "kas"
+                            },
+                            label = { Text("Input Bendahara") }
+                        )
                     }
-                    if (!isCustomAmount) {
-                        OutlinedTextField(
-                            value = amtText,
-                            onValueChange = { amtText = it.filter(Char::isDigit).take(9) },
-                            label = { Text("Nominal Default (Rp)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    when {
+                        isTreasurerTotal -> {
+                            Text(
+                                text = "Bukan per anggota: bendahara/pengurus langsung menginput total nominal yang terkumpul dan otomatis masuk ke Laporan Keuangan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        !isCustomAmount -> {
+                            OutlinedTextField(
+                                value = amtText,
+                                onValueChange = { amtText = it.filter(Char::isDigit).take(9) },
+                                label = { Text("Nominal Default (Rp)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = "Nominal diisi manual untuk setiap anggota saat pencatatan pembayaran.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    val typeOptions = if (isTreasurerTotal) {
+                        listOf("sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya")
                     } else {
-                        Text(
-                            text = "Nominal diisi manual untuk setiap anggota saat pencatatan pembayaran.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        listOf("arisan" to "Arisan", "sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya")
                     }
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("arisan" to "Arisan", "sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya").forEach { (k, label) ->
+                        typeOptions.forEach { (k, label) ->
                             FilterChip(selected = type == k, onClick = { type = k }, label = { Text(label) })
                         }
                     }
@@ -934,13 +988,15 @@ fun AdminDashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        val effectiveType = if (isTreasurerTotal && type == "arisan") "kas" else type
                         onAddCategory(
                             name,
-                            if (isCustomAmount) 0L else (amtText.toLongOrNull() ?: 0L),
-                            isCustomAmount,
+                            if (isTreasurerTotal || isCustomAmount) 0L else (amtText.toLongOrNull() ?: 0L),
+                            isTreasurerTotal || isCustomAmount,
                             mandatory,
-                            type,
-                            desc
+                            effectiveType,
+                            desc,
+                            entryMode
                         )
                         showAddCategory = false
                     },

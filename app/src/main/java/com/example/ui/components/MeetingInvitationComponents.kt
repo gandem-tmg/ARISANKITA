@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.DrawRecord
 import com.example.data.DuesCategory
+import com.example.data.isTreasurerTotalMode
 import com.example.data.Workspace
 
 fun buildMeetingInvitationText(
@@ -106,7 +107,11 @@ fun buildMeetingInvitationText(
                     appendLine("- Arisan: ${formatRupiah(workspace.arisanAmount)}/peserta$hostSuffix")
                 }
                 nonArisanFixed.forEach { cat ->
-                    val nominalText = if (cat.customAmount) "nominal custom" else formatRupiah(cat.defaultAmount)
+                    val nominalText = when {
+                        cat.isTreasurerTotalMode() -> "input bendahara / sukarela"
+                        cat.customAmount -> "nominal custom"
+                        else -> formatRupiah(cat.defaultAmount)
+                    }
                     appendLine("- ${cat.name}: $nominalText")
                 }
             }

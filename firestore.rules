@@ -157,6 +157,7 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
              data.defaultAmount is int && data.defaultAmount >= 0 && data.defaultAmount <= 100000000 &&
              (!('customAmount' in data) || data.customAmount is bool) &&
+             (!('entryMode' in data) || data.entryMode in ['per_member', 'treasurer_total']) &&
              data.mandatory is bool &&
              data.categoryType in ['arisan', 'sosial', 'kas', 'lainnya'] &&
              (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
@@ -504,7 +505,7 @@ service cloud.firestore {
                          isValidDuesCategory(incoming()) &&
                          (incoming().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'defaultAmount', 'mandatory', 'categoryType', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'defaultAmount', 'customAmount', 'mandatory', 'categoryType', 'description', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'defaultAmount', 'customAmount', 'entryMode', 'mandatory', 'categoryType', 'description', 'createdAt', 'updatedAt']);
 
         allow update: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -515,7 +516,7 @@ service cloud.firestore {
                          (
                            (
                              (existing().ownerId == request.auth.uid || isAdmin()) &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'defaultAmount', 'customAmount', 'mandatory', 'categoryType', 'description', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'defaultAmount', 'customAmount', 'entryMode', 'mandatory', 'categoryType', 'description', 'updatedAt'])
                            ) ||
                            isMemberSelfAppendMemberUids(workspaceId)
                          );

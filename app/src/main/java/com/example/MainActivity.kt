@@ -648,8 +648,14 @@ private fun AuthenticatedApp(
                         onRecordPayment = { member, cat, period, amt, status, note, existingId ->
                             viewModel.recordDuesPayment(member, cat, period, amt, status, note, existingId)
                         },
-                        onAddCategory = { name, amt, customAmt, mand, type, desc ->
-                            viewModel.addDuesCategory(name, amt, customAmt, mand, type, desc)
+                        onAddCategory = { name, amt, customAmt, mand, type, desc, entryMode ->
+                            viewModel.addDuesCategory(name, amt, customAmt, mand, type, desc, entryMode)
+                        },
+                        onAddDirectDuesIncome = { cat, desc, amt ->
+                            viewModel.addDirectDuesIncome(cat, desc, amt)
+                        },
+                        onDeleteTransaction = { tx, label ->
+                            viewModel.deleteItem("transactions", tx.id, label)
                         },
                     )
 
@@ -714,8 +720,8 @@ private fun AuthenticatedApp(
                         onUpdateMemberSettings = { member, joinArisan, role, committeeRole, treasurerCatIds ->
                             viewModel.updateMemberSettings(member, joinArisan, role, committeeRole, treasurerCatIds)
                         },
-                        onAddCategory = { name, amt, customAmt, mand, type, desc ->
-                            viewModel.addDuesCategory(name, amt, customAmt, mand, type, desc)
+                        onAddCategory = { name, amt, customAmt, mand, type, desc, entryMode ->
+                            viewModel.addDuesCategory(name, amt, customAmt, mand, type, desc, entryMode)
                         },
                         onDeleteCategory = { cat ->
                             viewModel.deleteDuesCategory(cat)

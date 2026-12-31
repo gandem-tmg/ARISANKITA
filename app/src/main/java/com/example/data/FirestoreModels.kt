@@ -90,12 +90,15 @@ data class DuesCategory(
     val name: String = "",
     val defaultAmount: Long = 0L,
     val customAmount: Boolean = false,
+    val entryMode: String = "per_member", // "per_member" | "treasurer_total"
     val mandatory: Boolean = true,
     val categoryType: String = "lainnya",
     val description: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+fun DuesCategory.isTreasurerTotalMode(): Boolean = entryMode == "treasurer_total"
 
 @Keep
 @IgnoreExtraProperties

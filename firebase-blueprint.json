@@ -107,6 +107,8 @@
         "memberUids": { "type": "array" },
         "name": { "type": "string" },
         "defaultAmount": { "type": "integer" },
+        "customAmount": { "type": "boolean" },
+        "entryMode": { "type": "string", "enum": ["per_member", "treasurer_total"] },
         "mandatory": { "type": "boolean" },
         "categoryType": { "type": "string", "enum": ["arisan", "sosial", "kas", "lainnya"] },
         "description": { "type": "string" },

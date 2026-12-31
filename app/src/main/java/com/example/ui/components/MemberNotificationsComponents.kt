@@ -61,6 +61,7 @@ import com.example.data.ArisanMember
 import com.example.data.DuesCategory
 import com.example.data.DuesPayment
 import com.example.data.MemberLoan
+import com.example.data.isTreasurerTotalMode
 
 @Composable
 fun MyLinkedMembersDialog(
@@ -360,7 +361,8 @@ fun NotificationsDialog(
                                 )
                                 myMembers.forEach { member ->
                                     val relevantCats = categories.filter { cat ->
-                                        cat.categoryType != "arisan" || member.joinArisan
+                                        !cat.isTreasurerTotalMode() &&
+                                            (cat.categoryType != "arisan" || member.joinArisan)
                                     }
                                     val summaryText = if (relevantCats.isEmpty()) {
                                         "Belum ada kategori iuran"

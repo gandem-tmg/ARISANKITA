@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -39,12 +40,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,7 +76,9 @@ import com.example.data.DuesPayment
 import com.example.data.FinanceTransaction
 import com.example.data.MemberLoan
 import com.example.data.Workspace
+import com.example.data.isTreasurerTotalMode
 import com.example.ui.components.CategorySlice
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FinanceSummaryChartCard
 import com.example.ui.components.currentPeriodLabel
@@ -107,7 +112,9 @@ fun FinanceScreen(
         note: String,
         existingPaymentId: String?,
     ) -> Unit,
-    onAddCategory: (name: String, defaultAmount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String) -> Unit,
+    onAddCategory: (name: String, defaultAmount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String, entryMode: String) -> Unit,
+    onAddDirectDuesIncome: (category: DuesCategory, description: String, amount: Long) -> Unit = { _, _, _ -> },
+    onDeleteTransaction: (tx: FinanceTransaction, label: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -117,6 +124,8 @@ fun FinanceScreen(
     var showAddCatDialog by remember { mutableStateOf(false) }
     var showFabLoanDialog by remember { mutableStateOf(false) }
     var customPayTarget by remember { mutableStateOf<Pair<ArisanMember, DuesPayment?>?>(null) }
+    var directIncomeDialogCategory by remember { mutableStateOf<DuesCategory?>(null) }
+    var deleteTxTarget by remember { mutableStateOf<FinanceTransaction?>(null) }
 
     var activePeriod by remember(
         workspace.id,
@@ -406,122 +415,316 @@ fun FinanceScreen(
                         }
                     }
                     if (activeCategory != null) {
-                        item {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(
-                                        text = "${activeCategory.name} • $currentPeriod",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append(if (activeCategory.mandatory) "Wajib" else "Sukarela")
-                                            append(" • ")
-                                            if (activeCategory.customAmount) {
-                                                append("Nominal: Custom (diisi per anggota)")
-                                            } else {
-                                                append("Nominal: ${formatRupiah(activeCategory.defaultAmount)}")
-                                            }
-                                            val catTreasurers = treasurersForCategory(members, activeCategory.id)
-                                            if (catTreasurers.isNotEmpty()) {
-                                                append("\nBendahara: ${catTreasurers.joinToString(", ") { it.name }}")
-                                            }
-                                            if (activeCategory.description.isNotBlank()) {
-                                                append("\n${activeCategory.description}")
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
+                        if (activeCategory.isTreasurerTotalMode()) {
+                            val categoryTxs = transactions.filter {
+                                it.categoryName.trim().equals(activeCategory.name.trim(), ignoreCase = true)
                             }
-                        }
-                        if (categoryMembers.isEmpty()) {
+                            val catIncomeTotal = categoryTxs.filter { it.txType == "pemasukan" }.sumOf { it.amount }
+                            val catExpenseTotal = categoryTxs.filter { it.txType == "pengeluaran" }.sumOf { it.amount }
+                            val catBalance = catIncomeTotal - catExpenseTotal
+                            val catTreasurers = treasurersForCategory(members, activeCategory.id)
+
                             item {
-                                EmptyStateCard(
-                                    icon = Icons.Outlined.AccountBalanceWallet,
-                                    title = "Belum Ada Anggota",
-                                    subtitle = "Tambahkan anggota terlebih dahulu untuk mulai mencatat status pembayaran iuran."
-                                )
-                            }
-                        } else {
-                            itemsIndexed(categoryMembers, key = { _, member -> member.id }) { idx, member ->
-                                val payment = payments.firstOrNull {
-                                    it.memberId == member.id && it.categoryId == activeCategory.id
-                                }
-                                val isPaid = payment?.status == "lunas"
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surface,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                                     shape = RoundedCornerShape(16.dp),
-                                    tonalElevation = 1.dp,
-                                    modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
+                                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = if (isPaid) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                            contentDescription = if (isPaid) "Lunas" else "Belum bayar",
-                                            tint = if (isPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(member.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = activeCategory.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                                Text(
+                                                    text = "Input Bendahara / Pengurus • ${if (activeCategory.mandatory) "Wajib" else "Sukarela"}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                )
+                                            }
+                                            if (isOwner) {
+                                                Button(
+                                                    onClick = { directIncomeDialogCategory = activeCategory },
+                                                    modifier = Modifier.testTag("direct_dues_add_button")
+                                                ) {
+                                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Catat Nominal", maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Total Terkumpul",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                )
+                                                Text(
+                                                    text = formatRupiah(catIncomeTotal),
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                            if (catExpenseTotal > 0L) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Terpakai",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                    )
+                                                    Text(
+                                                        text = formatRupiah(catExpenseTotal),
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.tertiary
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Saldo",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                    )
+                                                    Text(
+                                                        text = formatRupiah(catBalance),
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (catTreasurers.isNotEmpty()) {
                                             Text(
-                                                text = when {
-                                                    isPaid -> "Lunas • ${formatRupiah(payment?.amount ?: activeCategory.defaultAmount)}" +
-                                                        if (!payment?.note.isNullOrBlank()) "\n${payment?.note}" else ""
-                                                    activeCategory.customAmount -> "Belum tercatat • Nominal custom"
-                                                    else -> "Belum tercatat • ${formatRupiah(activeCategory.defaultAmount)}"
-                                                },
+                                                text = "Bendahara: ${catTreasurers.joinToString(", ") { it.name }}",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = if (isPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )
                                         }
-                                        if (isOwner) {
-                                            if (isPaid) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    if (activeCategory.customAmount) {
+                                        if (activeCategory.description.isNotBlank()) {
+                                            Text(
+                                                text = activeCategory.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        Text(
+                                            text = "Setiap nominal yang dicatat otomatis masuk ke Laporan Keuangan Transparan dan mengirim notifikasi ke anggota.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
+                            }
+                            if (categoryTxs.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        icon = Icons.Outlined.AccountBalanceWallet,
+                                        title = "Belum Ada Catatan Nominal",
+                                        subtitle = "Kategori ini diinput langsung oleh bendahara/pengurus (bukan per anggota). Setiap pemasukan otomatis tercatat di Laporan Keuangan.",
+                                        actionLabel = if (isOwner) "Catat Nominal" else null,
+                                        onAction = if (isOwner) { { directIncomeDialogCategory = activeCategory } } else null
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(categoryTxs, key = { _, tx -> "cat_${tx.id}" }) { idx, tx ->
+                                    val isIncome = tx.txType == "pemasukan"
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(16.dp),
+                                        tonalElevation = 1.dp,
+                                        modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 14.dp, end = if (isOwner) 4.dp else 14.dp, top = 12.dp, bottom = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isIncome) MaterialTheme.colorScheme.primaryContainer
+                                                        else MaterialTheme.colorScheme.tertiaryContainer
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isIncome) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
+                                                    contentDescription = if (isIncome) "Pemasukan" else "Pengeluaran",
+                                                    tint = if (isIncome) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = tx.description,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "${tx.dateLabel} • ${tx.recordedByName}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = (if (isIncome) "+ " else "- ") + formatRupiah(tx.amount),
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                                                color = if (isIncome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (isOwner) {
+                                                IconButton(
+                                                    onClick = { deleteTxTarget = tx },
+                                                    modifier = Modifier.testTag("direct_dues_delete_${tx.id}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.DeleteOutline,
+                                                        contentDescription = "Hapus catatan",
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Text(
+                                            text = "${activeCategory.name} • $currentPeriod",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(if (activeCategory.mandatory) "Wajib" else "Sukarela")
+                                                append(" • ")
+                                                if (activeCategory.customAmount) {
+                                                    append("Nominal: Custom (diisi per anggota)")
+                                                } else {
+                                                    append("Nominal: ${formatRupiah(activeCategory.defaultAmount)}")
+                                                }
+                                                val catTreasurers = treasurersForCategory(members, activeCategory.id)
+                                                if (catTreasurers.isNotEmpty()) {
+                                                    append("\nBendahara: ${catTreasurers.joinToString(", ") { it.name }}")
+                                                }
+                                                if (activeCategory.description.isNotBlank()) {
+                                                    append("\n${activeCategory.description}")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                            if (categoryMembers.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        icon = Icons.Outlined.AccountBalanceWallet,
+                                        title = "Belum Ada Anggota",
+                                        subtitle = "Tambahkan anggota terlebih dahulu untuk mulai mencatat status pembayaran iuran."
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(categoryMembers, key = { _, member -> member.id }) { idx, member ->
+                                    val payment = payments.firstOrNull {
+                                        it.memberId == member.id && it.categoryId == activeCategory.id
+                                    }
+                                    val isPaid = payment?.status == "lunas"
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(16.dp),
+                                        tonalElevation = 1.dp,
+                                        modifier = Modifier.fillMaxWidth().scrollReveal(index = idx)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPaid) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                contentDescription = if (isPaid) "Lunas" else "Belum bayar",
+                                                tint = if (isPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(member.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    text = when {
+                                                        isPaid -> "Lunas • ${formatRupiah(payment?.amount ?: activeCategory.defaultAmount)}" +
+                                                            if (!payment?.note.isNullOrBlank()) "\n${payment?.note}" else ""
+                                                        activeCategory.customAmount -> "Belum tercatat • Nominal custom"
+                                                        else -> "Belum tercatat • ${formatRupiah(activeCategory.defaultAmount)}"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (isPaid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (isOwner) {
+                                                if (isPaid) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        if (activeCategory.customAmount) {
+                                                            TextButton(
+                                                                onClick = { customPayTarget = member to payment }
+                                                            ) {
+                                                                Text("Ubah")
+                                                            }
+                                                        }
                                                         TextButton(
-                                                            onClick = { customPayTarget = member to payment }
+                                                            onClick = {
+                                                                onRecordPayment(
+                                                                    member, activeCategory,
+                                                                    payment?.period?.ifBlank { currentPeriod } ?: currentPeriod,
+                                                                    payment?.amount ?: activeCategory.defaultAmount,
+                                                                    "belum", "", payment?.id
+                                                                )
+                                                            }
                                                         ) {
-                                                            Text("Ubah")
+                                                            Text("Batal")
                                                         }
                                                     }
-                                                    TextButton(
+                                                } else {
+                                                    Button(
                                                         onClick = {
-                                                            onRecordPayment(
-                                                                member, activeCategory,
-                                                                payment?.period?.ifBlank { currentPeriod } ?: currentPeriod,
-                                                                payment?.amount ?: activeCategory.defaultAmount,
-                                                                "belum", "", payment?.id
-                                                            )
+                                                            if (activeCategory.customAmount) {
+                                                                customPayTarget = member to payment
+                                                            } else {
+                                                                onRecordPayment(
+                                                                    member, activeCategory, currentPeriod,
+                                                                    activeCategory.defaultAmount,
+                                                                    "lunas", "", payment?.id
+                                                                )
+                                                            }
                                                         }
                                                     ) {
-                                                        Text("Batal")
+                                                        Text(if (activeCategory.customAmount) "Isi" else "Lunas")
                                                     }
-                                                }
-                                            } else {
-                                                Button(
-                                                    onClick = {
-                                                        if (activeCategory.customAmount) {
-                                                            customPayTarget = member to payment
-                                                        } else {
-                                                            onRecordPayment(
-                                                                member, activeCategory, currentPeriod,
-                                                                activeCategory.defaultAmount,
-                                                                "lunas", "", payment?.id
-                                                            )
-                                                        }
-                                                    }
-                                                ) {
-                                                    Text(if (activeCategory.customAmount) "Isi" else "Lunas")
                                                 }
                                             }
                                         }
@@ -557,7 +760,8 @@ fun FinanceScreen(
                             false,
                             true,
                             "arisan",
-                            "Setoran rutin arisan (khusus Catatan Arisan, tidak masuk Laporan Transparan)."
+                            "Setoran rutin arisan (khusus Catatan Arisan, tidak masuk Laporan Transparan).",
+                            "per_member"
                         )
                     },
                     onRecordPayment = onRecordPayment,
@@ -783,77 +987,134 @@ fun FinanceScreen(
 
     if (showAddCatDialog) {
         var name by remember { mutableStateOf("") }
+        var entryMode by remember { mutableStateOf("per_member") }
         var isCustomAmount by remember { mutableStateOf(false) }
+        var mandatory by remember { mutableStateOf(true) }
         var amtText by remember { mutableStateOf("25000") }
         var catType by remember { mutableStateOf("sosial") }
         var desc by remember { mutableStateOf("") }
+        val isTreasurerTotal = entryMode == "treasurer_total"
         AlertDialog(
             onDismissRequest = { showAddCatDialog = false },
             title = { Text("Tambah Jenis Iuran Baru") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(60) },
-                        label = { Text("Nama Iuran (mis. Iuran Kematian)") },
+                        label = { Text("Nama Iuran (mis. Kotak Infaq / Sosial)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FilterChip(
-                            selected = !isCustomAmount,
-                            onClick = { isCustomAmount = false },
+                            selected = !isTreasurerTotal && !isCustomAmount,
+                            onClick = {
+                                entryMode = "per_member"
+                                isCustomAmount = false
+                            },
                             label = { Text("Nominal Tetap") }
                         )
                         FilterChip(
-                            selected = isCustomAmount,
-                            onClick = { isCustomAmount = true },
+                            selected = !isTreasurerTotal && isCustomAmount,
+                            onClick = {
+                                entryMode = "per_member"
+                                isCustomAmount = true
+                            },
                             label = { Text("Custom / Berbeda") },
                             modifier = Modifier.testTag("cat_custom_amount_chip")
                         )
-                    }
-                    if (!isCustomAmount) {
-                        OutlinedTextField(
-                            value = amtText,
-                            onValueChange = { amtText = it.filter(Char::isDigit).take(9) },
-                            label = { Text("Nominal Default (Rp)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                        FilterChip(
+                            selected = isTreasurerTotal,
+                            onClick = {
+                                entryMode = "treasurer_total"
+                                isCustomAmount = true
+                                mandatory = false
+                                if (catType == "arisan") catType = "kas"
+                            },
+                            label = { Text("Input Bendahara") },
+                            modifier = Modifier.testTag("cat_treasurer_total_chip")
                         )
-                    } else {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Nominal bebas/berbeda: pengurus wajib mengisi nominal secara manual pada setiap anggota saat mencatat pembayaran.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(10.dp)
+                    }
+                    when {
+                        isTreasurerTotal -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Bukan per anggota: bendahara/pengurus langsung menginput total nominal yang terkumpul (mis. kotak infaq, kencleng, sumbangan sukarela) dan otomatis masuk ke Laporan Keuangan.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        !isCustomAmount -> {
+                            OutlinedTextField(
+                                value = amtText,
+                                onValueChange = { amtText = it.filter(Char::isDigit).take(9) },
+                                label = { Text("Nominal Default (Rp)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
+                        else -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Nominal bebas/berbeda: pengurus wajib mengisi nominal secara manual pada setiap anggota saat mencatat pembayaran.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                    val typeOptions = if (isTreasurerTotal) {
+                        listOf("sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya")
+                    } else {
+                        listOf("arisan" to "Arisan", "sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya")
                     }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("arisan" to "Arisan", "sosial" to "Sosial", "kas" to "Kas", "lainnya" to "Lainnya")
-                            .forEach { (k, label) ->
-                                FilterChip(
-                                    selected = catType == k,
-                                    onClick = { catType = k },
-                                    label = { Text(label) }
-                                )
-                            }
+                        typeOptions.forEach { (k, label) ->
+                            FilterChip(
+                                selected = catType == k,
+                                onClick = { catType = k },
+                                label = { Text(label) }
+                            )
+                        }
                     }
-                    if (catType == "arisan") {
+                    if (!isTreasurerTotal && catType == "arisan") {
                         Text(
                             text = "Catatan Arisan dikelola di tab Arisan dan tidak masuk ke Laporan Transparan.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
+                    }
+                    if (isTreasurerTotal) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Iuran Wajib?", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = mandatory, onCheckedChange = { mandatory = it })
+                        }
                     }
                     OutlinedTextField(
                         value = desc,
@@ -866,17 +1127,19 @@ fun FinanceScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        val effectiveType = if (isTreasurerTotal && catType == "arisan") "kas" else catType
                         onAddCategory(
                             name,
-                            if (isCustomAmount) 0L else (amtText.toLongOrNull() ?: 0L),
-                            isCustomAmount,
-                            true,
-                            catType,
-                            desc
+                            if (isTreasurerTotal || isCustomAmount) 0L else (amtText.toLongOrNull() ?: 0L),
+                            isTreasurerTotal || isCustomAmount,
+                            mandatory,
+                            effectiveType,
+                            desc,
+                            entryMode
                         )
                         showAddCatDialog = false
                     },
-                    enabled = name.isNotBlank() && (isCustomAmount || (amtText.toLongOrNull() ?: 0L) >= 0L)
+                    enabled = name.isNotBlank() && (isTreasurerTotal || isCustomAmount || (amtText.toLongOrNull() ?: 0L) >= 0L)
                 ) { Text("Tambah") }
             },
             dismissButton = {
@@ -948,5 +1211,68 @@ fun FinanceScreen(
                 }
             )
         }
+    }
+
+    directIncomeDialogCategory?.let { cat ->
+        var amountInput by remember(cat.id) { mutableStateOf("") }
+        var noteInput by remember(cat.id) { mutableStateOf("") }
+        val parsedAmount = amountInput.toLongOrNull() ?: 0L
+        AlertDialog(
+            onDismissRequest = { directIncomeDialogCategory = null },
+            title = { Text("Catat Nominal • ${cat.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Masukkan total nominal yang diterima bendahara/pengurus ($currentPeriod). Otomatis tercatat di Laporan Keuangan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = amountInput,
+                        onValueChange = { amountInput = it.filter(Char::isDigit).take(10) },
+                        label = { Text("Nominal (Rp)") },
+                        placeholder = { Text("Contoh: 150000") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("direct_dues_amount_input")
+                    )
+                    OutlinedTextField(
+                        value = noteInput,
+                        onValueChange = { noteInput = it.take(180) },
+                        label = { Text("Keterangan (opsional)") },
+                        placeholder = { Text("Mis. Kotak infaq pertemuan #$currentPeriod") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("direct_dues_note_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val finalDesc = noteInput.trim().ifBlank { "Setoran ${cat.name} ($currentPeriod)" }
+                        onAddDirectDuesIncome(cat, finalDesc, parsedAmount)
+                        directIncomeDialogCategory = null
+                    },
+                    enabled = parsedAmount > 0L,
+                    modifier = Modifier.testTag("direct_dues_save_button")
+                ) { Text("Simpan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { directIncomeDialogCategory = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    deleteTxTarget?.let { tx ->
+        ConfirmActionDialog(
+            title = "Hapus Catatan?",
+            message = "Catatan \"${tx.description}\" senilai ${formatRupiah(tx.amount)} akan dihapus dari ${tx.categoryName} dan Laporan Keuangan.",
+            confirmText = "Hapus",
+            isDestructive = true,
+            onConfirm = {
+                onDeleteTransaction(tx, "Catatan ${tx.categoryName}")
+            },
+            onDismiss = { deleteTxTarget = null }
+        )
     }
 }
