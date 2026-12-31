@@ -436,7 +436,7 @@ fun DeleteWorkspaceConfirmDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Tindakan ini akan menghapus permanen grup beserta seluruh data di dalamnya (daftar anggota, iuran, kas transparan, pinjaman, riwayat undian, pengumuman, dan pesan chat).",
+                    text = "Tindakan ini akan menghapus permanen grup beserta seluruh data di dalamnya (daftar anggota, iuran, kas transparan, pinjaman, riwayat undian, dan pengumuman).",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(

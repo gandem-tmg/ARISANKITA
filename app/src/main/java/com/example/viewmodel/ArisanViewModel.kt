@@ -7,8 +7,6 @@ import com.example.data.ActivityNotification
 import com.example.data.Announcement
 import com.example.data.ArisanMember
 import com.example.data.ArisanRepository
-import com.example.data.ChatMessage
-import com.example.data.ChatThread
 import com.example.data.CustomMenu
 import com.example.data.DrawRecord
 import com.example.data.DuesCategory
@@ -52,9 +50,6 @@ class ArisanViewModel(
 
     private val _selectedWorkspaceId = MutableStateFlow<String?>(null)
     val selectedWorkspaceId: StateFlow<String?> = _selectedWorkspaceId.asStateFlow()
-
-    private val _selectedChatThreadId = MutableStateFlow<String?>(null)
-    val selectedChatThreadId: StateFlow<String?> = _selectedChatThreadId.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -212,29 +207,10 @@ class ArisanViewModel(
             else repository.observeJoinRequests(ws.id, currentUserId)
         }.toUiState("JoinReqVM", "Gagal memuat permintaan gabung.")
 
-    val chatThreads: StateFlow<UiState<List<ChatThread>>> =
-        activeWorkspace.flatMapLatest { ws ->
-            if (ws == null) flowOf(emptyList())
-            else repository.observeChatThreads(ws.id, currentUserId, ws.ownerId == currentUserId)
-        }.toUiState("ChatThreadsVM", "Gagal memuat daftar pesan.")
-
-    val activeChatMessages: StateFlow<UiState<List<ChatMessage>>> =
-        combine(activeWorkspace, _selectedChatThreadId) { ws, threadId ->
-            ws to (if (ws?.ownerId == currentUserId) threadId else currentUserId)
-        }.flatMapLatest { (ws, threadId) ->
-            if (ws == null || threadId.isNullOrBlank()) flowOf(emptyList())
-            else repository.observeChatMessages(ws.id, threadId, currentUserId, ws.ownerId == currentUserId)
-        }.toUiState("ChatMsgVM", "Gagal memuat percakapan.")
-
     fun selectWorkspace(id: String) {
         seenAnnouncementIds = null
         seenNotificationIds = null
         _selectedWorkspaceId.value = id
-        _selectedChatThreadId.value = null
-    }
-
-    fun selectChatThread(memberUid: String?) {
-        _selectedChatThreadId.value = memberUid
     }
 
     fun notifyMessage(msg: String) {
@@ -326,7 +302,6 @@ class ArisanViewModel(
                     _selectedWorkspaceId.value = null
                     seenAnnouncementIds = null
                     seenNotificationIds = null
-                    _selectedChatThreadId.value = null
                 }
                 _snackbarMessage.tryEmit("Grup \"${workspace.name}\" berhasil dihapus.")
                 onDeleted(wasActive)
@@ -433,7 +408,6 @@ class ArisanViewModel(
                 seenNotificationIds = null
                 lastSelfSyncedWorkspaceId = wsId
                 _selectedWorkspaceId.value = wsId
-                _selectedChatThreadId.value = null
                 _snackbarMessage.tryEmit("Berhasil bergabung sebagai anggota grup \"$wsName\"!")
                 onJoined(wsName)
             }.onFailure { err ->
@@ -489,9 +463,18 @@ class ArisanViewModel(
         role: String,
         committeeRole: String,
         treasurerCategoryIds: List<String>,
+        wonCurrentCycle: Boolean? = null,
+        lastWonRound: Long? = null,
+        winCount: Long? = null,
+        syncWorkspaceRoundTo: Long? = null,
     ) {
         val ws = activeWorkspace.value ?: return
-        runMutation("Pengaturan anggota ${member.name} diperbarui.") {
+        val msg = if (syncWorkspaceRoundTo != null) {
+            "Status ${member.name} diperbarui. Putaran selanjutnya: #$syncWorkspaceRoundTo."
+        } else {
+            "Pengaturan anggota ${member.name} diperbarui."
+        }
+        runMutation(msg) {
             repository.updateMemberSettings(
                 workspaceId = ws.id,
                 memberId = member.id,
@@ -499,7 +482,19 @@ class ArisanViewModel(
                 role = role,
                 committeeRole = committeeRole,
                 treasurerCategoryIds = treasurerCategoryIds,
+                wonCurrentCycle = wonCurrentCycle,
+                lastWonRound = lastWonRound,
+                winCount = winCount,
+                syncWorkspaceRoundTo = syncWorkspaceRoundTo,
             )
+        }
+    }
+
+    fun updateCurrentRound(newRound: Long) {
+        val ws = activeWorkspace.value ?: return
+        val safeRound = newRound.coerceIn(1L, 1000L)
+        runMutation("Putaran arisan diatur ke #$safeRound.") {
+            repository.updateCurrentRound(ws.id, safeRound)
         }
     }
 
@@ -695,30 +690,6 @@ class ArisanViewModel(
         val ws = activeWorkspace.value ?: return
         runMutation("Menu baru \"$title\" berhasil ditambahkan.") {
             repository.addCustomMenu(ws, title, subtitle, content, iconKey, menuType)
-        }
-    }
-
-    fun sendChatMessage(text: String, targetMemberUid: String?, targetMemberName: String?) {
-        val ws = activeWorkspace.value ?: return
-        val isOwner = ws.ownerId == currentUserId
-        val memberUid = if (isOwner) (targetMemberUid ?: return) else currentUserId
-        val memberName = if (isOwner) (targetMemberName ?: "Anggota") else currentUserName
-        val role = if (isOwner) "pengurus" else "anggota"
-        val existingThread = (chatThreads.value as? UiState.Success)?.data
-            ?.firstOrNull { it.memberUid == memberUid }
-        viewModelScope.launch {
-            val res = repository.sendChatMessage(
-                workspace = ws,
-                threadMemberUid = memberUid,
-                threadMemberName = memberName,
-                senderName = currentUserName,
-                senderRole = role,
-                text = text,
-                existingThread = existingThread,
-            )
-            res.onFailure { err ->
-                _snackbarMessage.tryEmit(friendlyIndonesianError(err))
-            }
         }
     }
 }

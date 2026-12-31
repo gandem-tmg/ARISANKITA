@@ -1,6 +1,5 @@
 package com.example.ui.members
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,30 +29,37 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.data.ArisanMember
+import com.example.data.DrawRecord
 import com.example.data.DuesCategory
 import com.example.data.JoinRequest
 import com.example.ui.components.CommitteeRoleEditor
@@ -69,6 +77,8 @@ fun MembersScreen(
     currentUserId: String,
     members: List<ArisanMember>,
     categories: List<DuesCategory>,
+    draws: List<DrawRecord> = emptyList(),
+    currentRound: Long = 1L,
     joinRequests: List<JoinRequest>,
     onOpenClaimMembers: () -> Unit,
     onToggleClaim: (member: ArisanMember, claim: Boolean) -> Unit,
@@ -87,31 +97,29 @@ fun MembersScreen(
         role: String,
         committeeRole: String,
         treasurerCategoryIds: List<String>,
+        wonCurrentCycle: Boolean?,
+        lastWonRound: Long?,
+        winCount: Long?,
+        syncWorkspaceRoundTo: Long?,
     ) -> Unit,
     onDeleteMember: (member: ArisanMember) -> Unit,
     onApproveRequest: (JoinRequest) -> Unit,
     onRejectRequest: (JoinRequest) -> Unit,
 ) {
+    val memberTabs = listOf(
+        "semua" to "Semua (${members.size})",
+        "arisan" to "Ikut Arisan (${members.count { it.joinArisan }})",
+        "iuran" to "Hanya Iuran (${members.count { !it.joinArisan }})",
+        "belum" to "Belum (${members.count { it.joinArisan && !it.wonCurrentCycle }})",
+        "sudah" to "Menang (${members.count { it.joinArisan && it.wonCurrentCycle }})",
+    )
     var search by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("semua") } // semua | arisan | iuran | belum | sudah
+    val coroutineScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { memberTabs.size })
+    val selectedTab = pagerState.currentPage
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ArisanMember?>(null) }
     var editParticipationTarget by remember { mutableStateOf<ArisanMember?>(null) }
-
-    val filtered = remember(members, search, filter) {
-        members.filter { m ->
-            val matchQuery = search.isBlank() || m.name.contains(search, ignoreCase = true) ||
-                m.contactLabel.contains(search, ignoreCase = true)
-            val matchFilter = when (filter) {
-                "arisan" -> m.joinArisan
-                "iuran" -> !m.joinArisan
-                "belum" -> m.joinArisan && !m.wonCurrentCycle
-                "sudah" -> m.joinArisan && m.wonCurrentCycle
-                else -> true
-            }
-            matchQuery && matchFilter
-        }
-    }
 
     Scaffold(
         floatingActionButton = {
@@ -127,164 +135,179 @@ fun MembersScreen(
             }
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(innerPadding)
         ) {
-            if (isOwner && joinRequests.isNotEmpty()) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Cari nama atau blok rumah...") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
+            )
+
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 16.dp
+            ) {
+                memberTabs.forEachIndexed { index, (key, label) ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
+                        text = {
                             Text(
-                                text = "Permintaan Bergabung (${joinRequests.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                text = label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            joinRequests.forEach { req ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                        },
+                        modifier = Modifier.testTag("members_tab_$key")
+                    )
+                }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("members_pager")
+            ) { page ->
+                val pageFilter = memberTabs[page].first
+                val filtered = remember(members, search, pageFilter) {
+                    members.filter { m ->
+                        val matchQuery = search.isBlank() || m.name.contains(search, ignoreCase = true) ||
+                            m.contactLabel.contains(search, ignoreCase = true)
+                        val matchFilter = when (pageFilter) {
+                            "arisan" -> m.joinArisan
+                            "iuran" -> !m.joinArisan
+                            "belum" -> m.joinArisan && !m.wonCurrentCycle
+                            "sudah" -> m.joinArisan && m.wonCurrentCycle
+                            else -> true
+                        }
+                        matchQuery && matchFilter
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isOwner && joinRequests.isNotEmpty() && page == 0) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(req.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                        if (req.note.isNotBlank()) {
-                                            Text(req.note, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                    Row {
-                                        IconButton(onClick = { onApproveRequest(req) }) {
-                                            Icon(Icons.Outlined.Check, contentDescription = "Setujui", tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                        IconButton(onClick = { onRejectRequest(req) }) {
-                                            Icon(Icons.Outlined.Close, contentDescription = "Tolak", tint = MaterialTheme.colorScheme.error)
+                                    Text(
+                                        text = "Permintaan Bergabung (${joinRequests.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    joinRequests.forEach { req ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(req.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                if (req.note.isNotBlank()) {
+                                                    Text(req.note, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                            Row {
+                                                IconButton(onClick = { onApproveRequest(req) }) {
+                                                    Icon(Icons.Outlined.Check, contentDescription = "Setujui", tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                                IconButton(onClick = { onRejectRequest(req) }) {
+                                                    Icon(Icons.Outlined.Close, contentDescription = "Tolak", tint = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            item {
-                val myLinked = remember(members, currentUserId) {
-                    members.filter { it.linkedUid == currentUserId }
-                }
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.ManageAccounts,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Nama Anggota Milik Akun Saya",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = if (myLinked.isNotEmpty()) {
-                                    "Terhubung (${myLinked.size}): " + myLinked.joinToString(", ") { it.name }
-                                } else {
-                                    "Anda terdaftar sebagai anggota grup. Jika ikut arisan, pilih nama yang sudah diatur oleh pengurus agar terhubung ke akun Anda."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onOpenClaimMembers,
-                            modifier = Modifier.testTag("members_claim_banner_button")
-                        ) {
-                            Text(if (myLinked.isEmpty()) "Pilih" else "Atur")
+                    if (page == 0) {
+                        item {
+                            val myLinked = remember(members, currentUserId) {
+                                members.filter { it.linkedUid == currentUserId }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.fillMaxWidth().scrollReveal(index = 0)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.ManageAccounts,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Nama Anggota Milik Akun Saya",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = if (myLinked.isNotEmpty()) {
+                                                "Terhubung (${myLinked.size}): " + myLinked.joinToString(", ") { it.name }
+                                            } else {
+                                                "Anda terdaftar sebagai anggota grup. Jika ikut arisan, pilih nama yang sudah diatur oleh pengurus agar terhubung ke akun Anda."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenClaimMembers,
+                                        modifier = Modifier.testTag("members_claim_banner_button")
+                                    ) {
+                                        Text(if (myLinked.isEmpty()) "Pilih" else "Atur")
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
 
-            item {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    placeholder = { Text("Cari nama atau blok rumah...") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = filter == "semua",
-                        onClick = { filter = "semua" },
-                        label = { Text("Semua (${members.size})") }
-                    )
-                    FilterChip(
-                        selected = filter == "arisan",
-                        onClick = { filter = "arisan" },
-                        label = { Text("Ikut Arisan (${members.count { it.joinArisan }})") }
-                    )
-                    FilterChip(
-                        selected = filter == "iuran",
-                        onClick = { filter = "iuran" },
-                        label = { Text("Hanya Iuran (${members.count { !it.joinArisan }})") }
-                    )
-                    FilterChip(
-                        selected = filter == "belum",
-                        onClick = { filter = "belum" },
-                        label = { Text("Belum (${members.count { it.joinArisan && !it.wonCurrentCycle }})") }
-                    )
-                    FilterChip(
-                        selected = filter == "sudah",
-                        onClick = { filter = "sudah" },
-                        label = { Text("Menang (${members.count { it.joinArisan && it.wonCurrentCycle }})") }
-                    )
-                }
-            }
-
-            if (filtered.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        icon = Icons.Outlined.Groups,
-                        title = "Anggota Tidak Ditemukan",
-                        subtitle = if (members.isEmpty()) "Tambahkan daftar anggota arisan agar bisa ikut kocokan dan pencatatan iuran."
-                        else "Coba ubah kata kunci pencarian atau filter status."
-                    )
-                }
-            } else {
-                itemsIndexed(filtered, key = { _, member -> member.id }) { idx, member ->
+                    if (filtered.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                icon = Icons.Outlined.Groups,
+                                title = "Anggota Tidak Ditemukan",
+                                subtitle = if (members.isEmpty()) "Tambahkan daftar anggota arisan agar bisa ikut kocokan dan pencatatan iuran."
+                                else "Coba ubah kata kunci pencarian atau geser ke tab status lain."
+                            )
+                        }
+                    } else {
+                        itemsIndexed(filtered, key = { _, member -> member.id }) { idx, member ->
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(18.dp),
@@ -432,6 +455,8 @@ fun MembersScreen(
                     }
                 }
             }
+                }
+            }
         }
     }
 
@@ -539,12 +564,36 @@ fun MembersScreen(
     }
 
     editParticipationTarget?.let { member ->
+        val maxDrawRound = remember(draws) { draws.maxOfOrNull { it.roundNumber } ?: 0L }
+        val maxOtherMemberRound = remember(members, member.id) {
+            members.filter { it.id != member.id && it.joinArisan && it.wonCurrentCycle && it.lastWonRound > 0L }
+                .maxOfOrNull { it.lastWonRound } ?: 0L
+        }
+        val baseLastRecordedRound = maxOf(maxDrawRound, maxOtherMemberRound)
+        val suggestedRound = (baseLastRecordedRound + 1L).coerceIn(1L, 1000L)
+
         var joinArisan by remember(member.id, member.joinArisan) { mutableStateOf(member.joinArisan) }
+        var wonCurrentCycle by remember(member.id, member.wonCurrentCycle) { mutableStateOf(member.wonCurrentCycle) }
+        var wonRoundText by remember(member.id, member.lastWonRound) {
+            mutableStateOf(
+                if (member.lastWonRound > 0L) member.lastWonRound.toString()
+                else suggestedRound.toString()
+            )
+        }
+        var syncNextRound by remember(member.id) { mutableStateOf(true) }
         var role by remember(member.id, member.role) { mutableStateOf(member.role) }
         var committeeRole by remember(member.id, member.committeeRole) { mutableStateOf(member.committeeRole) }
         var treasurerCatIds by remember(member.id, member.treasurerCategoryIds) {
             mutableStateOf(member.treasurerCategoryIds)
         }
+
+        val parsedWonRound = wonRoundText.toLongOrNull()?.takeIf { it in 1L..1000L }
+        val effectiveWon = joinArisan && wonCurrentCycle
+        val effectiveMemberRound = if (effectiveWon) (parsedWonRound ?: 0L) else 0L
+        val projectedLastRecorded = maxOf(baseLastRecordedRound, effectiveMemberRound)
+        val projectedNextRound = (projectedLastRecorded + 1L).coerceIn(1L, 1000L)
+        val canSave = !effectiveWon || parsedWonRound != null
+
         AlertDialog(
             onDismissRequest = { editParticipationTarget = null },
             title = { Text("Atur Anggota • ${member.name}") },
@@ -591,9 +640,111 @@ fun MembersScreen(
                             }
                             Switch(
                                 checked = joinArisan,
-                                onCheckedChange = { joinArisan = it },
+                                onCheckedChange = { checked ->
+                                    joinArisan = checked
+                                    if (!checked) wonCurrentCycle = false
+                                },
                                 modifier = Modifier.testTag("edit_member_join_arisan_switch")
                             )
+                        }
+                    }
+
+                    if (joinArisan) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "Sudah Dapat Arisan",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (wonCurrentCycle) "Tercatat sudah menang pada siklus ini"
+                                            else "Belum menang • tetap masuk kocokan",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = wonCurrentCycle,
+                                        onCheckedChange = { checked ->
+                                            wonCurrentCycle = checked
+                                            if (checked && wonRoundText.toLongOrNull() !in 1L..1000L) {
+                                                wonRoundText = suggestedRound.toString()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("edit_member_won_switch")
+                                    )
+                                }
+
+                                if (wonCurrentCycle) {
+                                    OutlinedTextField(
+                                        value = wonRoundText,
+                                        onValueChange = { input ->
+                                            wonRoundText = input.filter(Char::isDigit).take(4)
+                                        },
+                                        label = { Text("Putaran Dapat (Kustom 1–1000)") },
+                                        placeholder = { Text(suggestedRound.toString()) },
+                                        singleLine = true,
+                                        isError = parsedWonRound == null,
+                                        supportingText = {
+                                            Text(
+                                                if (parsedWonRound == null) "Masukkan angka 1 sampai 1000."
+                                                else "Putaran terakhir tercatat lainnya: " +
+                                                    if (baseLastRecordedRound > 0L) "#$baseLastRecordedRound" else "Belum ada"
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("edit_member_won_round_input")
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "Sesuaikan Putaran Berikutnya",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (syncNextRound) {
+                                                if (projectedLastRecorded > 0L) {
+                                                    "Putaran terakhir #$projectedLastRecorded → selanjutnya #$projectedNextRound"
+                                                } else {
+                                                    "Putaran selanjutnya diatur ke #$projectedNextRound"
+                                                }
+                                            } else {
+                                                "Biarkan putaran tetap di #$currentRound"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = syncNextRound,
+                                        onCheckedChange = { syncNextRound = it },
+                                        modifier = Modifier.testTag("edit_member_sync_round_switch")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -601,15 +752,38 @@ fun MembersScreen(
             confirmButton = {
                 Button(
                     onClick = {
+                        val finalWon = effectiveWon
+                        val finalLastWonRound = if (finalWon) (parsedWonRound ?: 1L) else 0L
+                        val finalWinCount = when {
+                            finalWon && !member.wonCurrentCycle -> (member.winCount + 1L).coerceAtMost(500L)
+                            !finalWon && member.wonCurrentCycle -> (member.winCount - 1L).coerceAtLeast(0L)
+                            else -> member.winCount
+                        }
+                        val nextRoundUpdate = if (
+                            joinArisan &&
+                            syncNextRound &&
+                            (wonCurrentCycle != member.wonCurrentCycle ||
+                                finalLastWonRound != member.lastWonRound ||
+                                projectedNextRound != currentRound)
+                        ) {
+                            projectedNextRound
+                        } else {
+                            null
+                        }
                         onUpdateMemberSettings(
                             member,
                             joinArisan,
                             role,
                             committeeRole,
                             treasurerCatIds,
+                            finalWon,
+                            finalLastWonRound,
+                            finalWinCount,
+                            nextRoundUpdate,
                         )
                         editParticipationTarget = null
                     },
+                    enabled = canSave,
                     modifier = Modifier.testTag("save_member_arisan_button")
                 ) {
                     Text("Simpan")

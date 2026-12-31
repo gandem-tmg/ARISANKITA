@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material3.AlertDialog
@@ -191,7 +191,7 @@ fun AuthScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AuthFeaturePill(Icons.Outlined.CloudSync, "Offline & Sinkron", Modifier.weight(1f))
-                    AuthFeaturePill(Icons.Outlined.Forum, "Chat Pengurus", Modifier.weight(1f))
+                    AuthFeaturePill(Icons.Outlined.Groups, "Anggota & Info", Modifier.weight(1f))
                 }
             }
 

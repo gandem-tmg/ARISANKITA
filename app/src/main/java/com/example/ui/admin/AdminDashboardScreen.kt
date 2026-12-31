@@ -157,7 +157,6 @@ fun AdminDashboardScreen(
             FcmTopicHelper.subscribeToWorkspace(workspace.id)
         }
     }
-    val fcmTopic = remember(workspace.id) { FcmTopicHelper.topicForWorkspace(workspace.id) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -669,64 +668,42 @@ fun AdminDashboardScreen(
             }
         }
 
-        // FCM Push Notification status & topic card
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().scrollReveal(index = 2)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Notification permission prompt card (shown only when permission is not yet active)
+        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 2)
                 ) {
                     Row(
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             Icons.Outlined.NotificationsActive,
                             contentDescription = null,
-                            tint = if (notifGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Text(
-                            text = if (notifGranted) "Notifikasi Push (FCM) Siap" else "Izin Notifikasi Belum Aktif",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Text(
-                        text = "Topik FCM Grup: $fcmTopic",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Aplikasi sudah terhubung ke Firebase Cloud Messaging dan otomatis berlangganan topik grup ini. Untuk mengirim notifikasi latar belakang saat aplikasi tertutup, kirim pesan ke topik tersebut dari Firebase Console → Messaging (atau aktifkan Cloud Functions).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cb?.setPrimaryClip(ClipData.newPlainText("Topik FCM ArisanKita", fcmTopic))
-                                Toast.makeText(context, "Topik FCM disalin!", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.weight(1f).testTag("copy_fcm_topic_button")
-                        ) {
-                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Salin Topik", maxLines = 1)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Izin Notifikasi Belum Aktif",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Aktifkan agar pengumuman dan aktivitas grup langsung masuk ke perangkat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            Button(
-                                onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                modifier = Modifier.weight(1f).testTag("enable_notif_permission_button")
-                            ) {
-                                Text("Aktifkan", maxLines = 1)
-                            }
+                        Button(
+                            onClick = { notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            modifier = Modifier.testTag("enable_notif_permission_button")
+                        ) {
+                            Text("Aktifkan", maxLines = 1)
                         }
                     }
                 }

@@ -828,8 +828,13 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         role: String,
         committeeRole: String,
         treasurerCategoryIds: List<String>,
+        wonCurrentCycle: Boolean? = null,
+        lastWonRound: Long? = null,
+        winCount: Long? = null,
+        syncWorkspaceRoundTo: Long? = null,
     ): Result<Unit> {
         val path = "workspaces/$workspaceId/members/$memberId"
+        val wsPath = "workspaces/$workspaceId"
         val safeCommitteeRole = when (committeeRole) {
             "ketua", "sekretaris", "bendahara" -> committeeRole
             else -> ""
@@ -842,12 +847,56 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         }
         return try {
             requireUserId()
+            val memberUpdates = mutableMapOf<String, Any>(
+                "joinArisan" to joinArisan,
+                "role" to safeRole,
+                "committeeRole" to safeCommitteeRole,
+                "treasurerCategoryIds" to safeCatIds,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (wonCurrentCycle != null) {
+                memberUpdates["wonCurrentCycle"] = wonCurrentCycle
+            }
+            if (lastWonRound != null) {
+                memberUpdates["lastWonRound"] = lastWonRound.coerceIn(0L, 1000L)
+            }
+            if (winCount != null) {
+                memberUpdates["winCount"] = winCount.coerceIn(0L, 500L)
+            }
+            if (syncWorkspaceRoundTo != null) {
+                val batch = db.batch()
+                batch.update(db.document(path), memberUpdates)
+                batch.update(
+                    db.document(wsPath),
+                    mapOf(
+                        "currentRound" to syncWorkspaceRoundTo.coerceIn(1L, 1000L),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                batch.commit().await()
+            } else {
+                db.document(path).update(memberUpdates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCurrentRound(
+        workspaceId: String,
+        newRound: Long,
+    ): Result<Unit> {
+        val path = "workspaces/$workspaceId"
+        val safeRound = newRound.coerceIn(1L, 1000L)
+        return try {
+            requireUserId()
             db.document(path).update(
                 mapOf(
-                    "joinArisan" to joinArisan,
-                    "role" to safeRole,
-                    "committeeRole" to safeCommitteeRole,
-                    "treasurerCategoryIds" to safeCatIds,
+                    "currentRound" to safeRound,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -1580,104 +1629,6 @@ class ArisanRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            Result.failure(e)
-        }
-    }
-
-    // --- DIRECT CHAT (Member <-> Pengurus) ---
-    fun observeChatThreads(workspaceId: String, uid: String, isOwner: Boolean): Flow<List<ChatThread>> = flow {
-        val path = "workspaces/$workspaceId/chat_threads"
-        val filterField = if (isOwner) "ownerId" else "memberUid"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo(filterField, uid)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(ChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                }
-                .guardListErrors(uid, path)
-        )
-    }
-
-    fun observeChatMessages(
-        workspaceId: String,
-        threadId: String,
-        uid: String,
-        isOwner: Boolean,
-    ): Flow<List<ChatMessage>> = flow {
-        val path = "workspaces/$workspaceId/chat_threads/$threadId/messages"
-        val filterField = if (isOwner) "ownerId" else "memberUid"
-        emitAll(
-            db.collection(path)
-                .whereEqualTo(filterField, uid)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.createdAt?.seconds ?: 0L }
-                }
-                .guardListErrors(uid, path)
-        )
-    }
-
-    suspend fun sendChatMessage(
-        workspace: Workspace,
-        threadMemberUid: String,
-        threadMemberName: String,
-        senderName: String,
-        senderRole: String,
-        text: String,
-        existingThread: ChatThread? = null,
-    ): Result<Unit> {
-        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
-        val cleanText = text.trim().take(1000)
-        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Pesan tidak boleh kosong."))
-        val threadRef = db.collection("workspaces").document(workspace.id)
-            .collection("chat_threads").document(threadMemberUid)
-        val msgRef = threadRef.collection("messages").document()
-        return try {
-            val preview = cleanText.take(300)
-            if (existingThread != null) {
-                threadRef.update(
-                    mapOf(
-                        "memberName" to threadMemberName.trim().ifBlank { "Anggota" }.take(80),
-                        "lastMessage" to preview,
-                        "unreadForAdmin" to if (senderRole == "anggota") (existingThread.unreadForAdmin + 1L).coerceAtMost(9999L) else 0L,
-                        "unreadForMember" to if (senderRole == "pengurus") (existingThread.unreadForMember + 1L).coerceAtMost(9999L) else 0L,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
-            } else {
-                threadRef.set(
-                    mapOf(
-                        "memberUid" to threadMemberUid,
-                        "ownerId" to workspace.ownerId,
-                        "memberName" to threadMemberName.trim().ifBlank { "Anggota" }.take(80),
-                        "lastMessage" to preview,
-                        "unreadForAdmin" to if (senderRole == "anggota") 1L else 0L,
-                        "unreadForMember" to if (senderRole == "pengurus") 1L else 0L,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
-            }
-            msgRef.set(
-                mapOf(
-                    "memberUid" to threadMemberUid,
-                    "ownerId" to workspace.ownerId,
-                    "senderUid" to uid,
-                    "senderName" to senderName.trim().ifBlank { "Pengguna" }.take(80),
-                    "senderRole" to if (senderRole == "pengurus") "pengurus" else "anggota",
-                    "text" to cleanText,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, msgRef.path)
             Result.failure(e)
         }
     }

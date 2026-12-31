@@ -141,4 +141,12 @@ object LocalNotificationHelper {
             // Ignored
         }
     }
+
+    fun cancelActivityNotification(context: Context, notificationId: Int) {
+        try {
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        } catch (_: Exception) {
+            // Ignored
+        }
+    }
 }

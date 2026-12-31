@@ -23,8 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.ArisanMember
@@ -81,6 +84,7 @@ fun DrawScreen(
     members: List<ArisanMember>,
     draws: List<DrawRecord>,
     onSaveWinner: (winner: ArisanMember, prizeAmount: Long, notes: String) -> Unit,
+    onUpdateCurrentRound: (Long) -> Unit = {},
     onResetCycle: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -92,12 +96,21 @@ fun DrawScreen(
     val prizePool = remember(workspace.arisanAmount, arisanParticipants.size) {
         workspace.arisanAmount * arisanParticipants.size.coerceAtLeast(1)
     }
+    val lastRecordedRound = remember(draws, arisanParticipants) {
+        val fromDraws = draws.maxOfOrNull { it.roundNumber } ?: 0L
+        val fromMembers = arisanParticipants
+            .filter { it.wonCurrentCycle && it.lastWonRound > 0L }
+            .maxOfOrNull { it.lastWonRound } ?: 0L
+        maxOf(fromDraws, fromMembers)
+    }
+    val suggestedNextRound = (lastRecordedRound + 1L).coerceIn(1L, 1000L)
 
     val rotation = remember { Animatable(0f) }
     var isSpinning by remember { mutableStateOf(false) }
     var pendingWinner by remember { mutableStateOf<ArisanMember?>(null) }
     var winnerNote by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showEditRoundDialog by remember { mutableStateOf(false) }
 
     val wheelColors = listOf(
         Color(0xFF0B6B4F),
@@ -174,7 +187,32 @@ fun DrawScreen(
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(4.dp))
+                    if (lastRecordedRound > 0L) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Putaran terakhir tercatat: #$lastRecordedRound",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (isOwner) {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            onClick = { showEditRoundDialog = true },
+                            enabled = !isSpinning,
+                            modifier = Modifier.testTag("draw_edit_round_button")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ubah Putaran")
+                        }
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                    }
                     AnimatedRupiahText(
                         amount = prizePool,
                         prefix = "Total perolehan arisan: ",
@@ -511,6 +549,92 @@ fun DrawScreen(
             confirmText = "Ya, Reset Siklus",
             onConfirm = onResetCycle,
             onDismiss = { showResetConfirm = false }
+        )
+    }
+
+    if (showEditRoundDialog) {
+        var roundText by remember(workspace.currentRound) {
+            mutableStateOf(workspace.currentRound.toString())
+        }
+        val parsedRound = roundText.toLongOrNull()?.takeIf { it in 1L..1000L }
+        AlertDialog(
+            onDismissRequest = { showEditRoundDialog = false },
+            title = { Text("Atur Putaran Arisan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Putaran aktif saat ini: #${workspace.currentRound}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (lastRecordedRound > 0L) {
+                                    "Putaran terakhir tercatat: #$lastRecordedRound (disarankan #$suggestedNextRound)"
+                                } else {
+                                    "Belum ada putaran pemenang yang tercatat."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = roundText,
+                        onValueChange = { input ->
+                            roundText = input.filter(Char::isDigit).take(4)
+                        },
+                        label = { Text("Nomor Putaran Selanjutnya (1–1000)") },
+                        singleLine = true,
+                        isError = parsedRound == null,
+                        supportingText = {
+                            if (parsedRound == null) {
+                                Text("Masukkan angka 1 sampai 1000.")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("draw_custom_round_input")
+                    )
+                    if (lastRecordedRound > 0L) {
+                        OutlinedButton(
+                            onClick = { roundText = suggestedNextRound.toString() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("draw_follow_last_round_button")
+                        ) {
+                            Text("Ikuti Putaran Terakhir (#$suggestedNextRound)")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val value = parsedRound ?: return@Button
+                        onUpdateCurrentRound(value)
+                        showEditRoundDialog = false
+                    },
+                    enabled = parsedRound != null,
+                    modifier = Modifier.testTag("draw_save_round_button")
+                ) {
+                    Text("Simpan Putaran")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditRoundDialog = false }) {
+                    Text("Batal")
+                }
+            }
         )
     }
 }

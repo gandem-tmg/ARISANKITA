@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Event
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
@@ -103,7 +102,6 @@ fun HomeScreen(
     onNavigateDraw: () -> Unit,
     onNavigateFinance: () -> Unit,
     onNavigateMembers: () -> Unit,
-    onNavigateChat: () -> Unit,
     onNavigateCommunity: () -> Unit,
     onNavigateAdmin: () -> Unit,
     onOpenClaimMembers: () -> Unit,
@@ -493,7 +491,7 @@ fun HomeScreen(
                             text = if (members.isNotEmpty()) {
                                 "Jika ingin ikut arisan, tetapkan nama Anda dari daftar yang sudah diatur oleh pengurus."
                             } else {
-                                "Daftar peserta arisan belum dibuat pengurus. Anda tetap bisa memantau jadwal, pengumuman, keuangan, dan chat pengurus."
+                                "Daftar peserta arisan belum dibuat pengurus. Anda tetap bisa memantau jadwal, pengumuman, dan keuangan grup."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
@@ -603,33 +601,22 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f).testTag("home_members_card")
                     )
                     QuickActionTile(
-                        icon = Icons.Outlined.Forum,
-                        title = "Chat Pengurus",
-                        subtitle = if (isOwner) "Balas pesan anggota" else "Tanya pengurus",
-                        onClick = onNavigateChat,
-                        modifier = Modifier.weight(1f).testTag("home_chat_card")
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    QuickActionTile(
                         icon = Icons.Outlined.Campaign,
                         title = "Pengumuman",
                         subtitle = "${announcements.size} info terbaru",
                         onClick = onNavigateCommunity,
                         modifier = Modifier.weight(1f)
                     )
-                    if (isOwner) {
-                        QuickActionTile(
-                            icon = Icons.Outlined.AdminPanelSettings,
-                            title = "Panel Pengurus",
-                            subtitle = if (pendingJoinCount > 0) "$pendingJoinCount permintaan baru" else "Kelola grup & menu",
-                            highlight = pendingJoinCount > 0,
-                            onClick = onNavigateAdmin,
-                            modifier = Modifier.weight(1f).testTag("home_admin_card")
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
+                }
+                if (isOwner) {
+                    QuickActionTile(
+                        icon = Icons.Outlined.AdminPanelSettings,
+                        title = "Panel Pengurus",
+                        subtitle = if (pendingJoinCount > 0) "$pendingJoinCount permintaan baru" else "Kelola grup & menu",
+                        highlight = pendingJoinCount > 0,
+                        onClick = onNavigateAdmin,
+                        modifier = Modifier.fillMaxWidth().testTag("home_admin_card")
+                    )
                 }
             }
             }

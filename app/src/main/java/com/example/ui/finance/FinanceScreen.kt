@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,7 +53,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,7 +110,9 @@ fun FinanceScreen(
     onAddCategory: (name: String, defaultAmount: Long, customAmount: Boolean, mandatory: Boolean, type: String, desc: String) -> Unit,
 ) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val coroutineScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
+    val selectedTab = pagerState.currentPage
     var showAddTxDialog by remember { mutableStateOf(false) }
     var showAddCatDialog by remember { mutableStateOf(false) }
     var showFabLoanDialog by remember { mutableStateOf(false) }
@@ -208,28 +214,40 @@ fun FinanceScreen(
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("Laporan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
+                    text = { Text("Laporan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("finance_tab_laporan")
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Iuran", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(1) } },
+                    text = { Text("Iuran", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("finance_tab_iuran")
                 )
                 Tab(
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Arisan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } },
+                    text = { Text("Arisan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("finance_tab_arisan")
                 )
                 Tab(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
+                    onClick = { coroutineScope.launch { pagerState.animateScrollToPage(3) } },
                     text = { Text("Pinjaman", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("finance_tab_pinjaman")
                 )
             }
 
-            if (selectedTab == 0) {
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("finance_pager")
+            ) { page ->
+            when (page) {
+                0 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 88.dp),
@@ -363,7 +381,8 @@ fun FinanceScreen(
                         }
                     }
                 }
-            } else if (selectedTab == 1) {
+                }
+                1 -> {
                 // Tab 1: Catatan Iuran Non-Arisan (Dana Sosial, Dana Kas, Kotak Infaq, dll.)
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -520,7 +539,8 @@ fun FinanceScreen(
                         }
                     }
                 }
-            } else if (selectedTab == 2) {
+                }
+                2 -> {
                 // Tab 2: Catatan Arisan (terpisah dari Laporan Transparan)
                 ArisanNotesTab(
                     workspace = workspace,
@@ -544,7 +564,8 @@ fun FinanceScreen(
                     onMarkDrawReceived = onMarkDrawReceived,
                     onNavigateDraw = onNavigateDraw,
                 )
-            } else {
+                }
+                else -> {
                 // Tab 3: Pinjaman & Pengembalian Anggota
                 LoansTab(
                     isOwner = isOwner,
@@ -554,6 +575,8 @@ fun FinanceScreen(
                     onRecordLoan = onRecordLoan,
                     onRecordRepayment = onRecordLoanRepayment,
                 )
+                }
+            }
             }
         }
     }

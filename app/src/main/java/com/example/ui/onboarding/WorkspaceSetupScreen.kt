@@ -226,7 +226,7 @@ fun WorkspaceSetupScreen(
                     RoleChoiceCard(
                         icon = Icons.Outlined.GroupAdd,
                         title = "Masuk sebagai Anggota",
-                        subtitle = "Gabung ke grup arisan yang sudah ada menggunakan kode undangan atau scan QR grup dari pengurus untuk melihat jadwal, laporan keuangan, pengumuman, dan chat.",
+                        subtitle = "Gabung ke grup arisan yang sudah ada menggunakan kode undangan atau scan QR grup dari pengurus untuk melihat jadwal, laporan keuangan, dan pengumuman.",
                         buttonLabel = "Gabung dengan Kode / QR",
                         onClick = { mode = "join" },
                         testTag = "role_member_button"

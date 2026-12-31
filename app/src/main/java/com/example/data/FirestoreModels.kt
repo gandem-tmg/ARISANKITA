@@ -183,34 +183,6 @@ data class CustomMenu(
 
 @Keep
 @IgnoreExtraProperties
-data class ChatThread(
-    @DocumentId val id: String = "",
-    val memberUid: String = "",
-    val ownerId: String = "",
-    val memberName: String = "",
-    val lastMessage: String = "",
-    val unreadForAdmin: Long = 0L,
-    val unreadForMember: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-)
-
-@Keep
-@IgnoreExtraProperties
-data class ChatMessage(
-    @DocumentId val id: String = "",
-    val memberUid: String = "",
-    val ownerId: String = "",
-    val senderUid: String = "",
-    val senderName: String = "",
-    val senderRole: String = "anggota",
-    val text: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null,
-)
-
-@Keep
-@IgnoreExtraProperties
 data class InviteCodeIndex(
     @DocumentId val id: String = "",
     val workspaceId: String = "",

@@ -14,19 +14,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Casino
-import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -56,10 +56,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,7 +84,6 @@ enum class AppRoute(
     DRAW("Undian", Icons.Filled.Casino, Icons.Outlined.Casino, true),
     FINANCE("Keuangan", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, true),
     COMMUNITY("Info", Icons.Filled.Campaign, Icons.Outlined.Campaign, true),
-    CHAT("Chat", Icons.Filled.Forum, Icons.Outlined.Forum, true),
     MEMBERS("Anggota", Icons.Outlined.Groups, Icons.Outlined.Groups, false),
     ADMIN("Pengurus", Icons.Outlined.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, false),
     SETTINGS("Pengaturan", Icons.Outlined.Settings, Icons.Outlined.Settings, false),
@@ -104,16 +106,51 @@ fun AppShell(
     onSelectRoute: (AppRoute) -> Unit,
     onOpenGroupSelector: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenNotificationsHistory: () -> Unit = onOpenNotifications,
     onOpenProfile: () -> Unit,
     onSignOut: () -> Unit,
-    content: @Composable (Modifier) -> Unit,
+    content: @Composable (Modifier, AppRoute) -> Unit,
 ) {
     // Handle Android back button for secondary & non-home routes
     BackHandler(enabled = currentRoute != AppRoute.HOME) {
         onSelectRoute(AppRoute.HOME)
     }
 
-    val primaryTabs = AppRoute.entries.filter { it.isPrimaryTab }
+    val primaryTabs = remember { AppRoute.entries.filter { it.isPrimaryTab } }
+    val pagerState = rememberPagerState(
+        initialPage = primaryTabs.indexOf(currentRoute).coerceAtLeast(0),
+        pageCount = { primaryTabs.size }
+    )
+    var wasSecondary by remember { mutableStateOf(!currentRoute.isPrimaryTab) }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute.isPrimaryTab) {
+            val targetIndex = primaryTabs.indexOf(currentRoute)
+            if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
+                if (wasSecondary) {
+                    pagerState.scrollToPage(targetIndex)
+                } else {
+                    pagerState.animateScrollToPage(targetIndex)
+                }
+            }
+            wasSecondary = false
+        } else {
+            wasSecondary = true
+        }
+    }
+
+    LaunchedEffect(pagerState, currentRoute.isPrimaryTab) {
+        if (!currentRoute.isPrimaryTab) return@LaunchedEffect
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val targetRoute = primaryTabs.getOrNull(page) ?: return@collect
+                if (targetRoute != currentRoute) {
+                    onSelectRoute(targetRoute)
+                }
+            }
+    }
+
     var showMenu by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -264,7 +301,7 @@ fun AppShell(
                                     leadingIcon = { Icon(Icons.Outlined.Notifications, contentDescription = null) },
                                     onClick = {
                                         showMenu = false
-                                        onOpenNotifications()
+                                        onOpenNotificationsHistory()
                                     },
                                     modifier = Modifier.testTag("topbar_notifications_menu_item")
                                 )
@@ -364,18 +401,43 @@ fun AppShell(
                         }
                     }
                     Box(modifier = Modifier.weight(1f)) {
-                        Crossfade(targetState = currentRoute, label = "route_fade") {
-                            content(Modifier.fillMaxSize())
+                        if (currentRoute.isPrimaryTab) {
+                            HorizontalPager(
+                                state = pagerState,
+                                beyondViewportPageCount = 1,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("main_tabs_pager")
+                            ) { page ->
+                                content(Modifier.fillMaxSize(), primaryTabs[page])
+                            }
+                        } else {
+                            Crossfade(targetState = currentRoute, label = "secondary_route_fade") { route ->
+                                content(Modifier.fillMaxSize(), route)
+                            }
                         }
                     }
                 }
             } else {
-                Crossfade(
-                    targetState = currentRoute,
-                    label = "route_fade",
-                    modifier = Modifier.padding(innerPadding)
-                ) {
-                    content(Modifier.fillMaxSize())
+                if (currentRoute.isPrimaryTab) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .testTag("main_tabs_pager")
+                    ) { page ->
+                        content(Modifier.fillMaxSize(), primaryTabs[page])
+                    }
+                } else {
+                    Crossfade(
+                        targetState = currentRoute,
+                        label = "secondary_route_fade",
+                        modifier = Modifier.padding(innerPadding)
+                    ) { route ->
+                        content(Modifier.fillMaxSize(), route)
+                    }
                 }
             }
         }

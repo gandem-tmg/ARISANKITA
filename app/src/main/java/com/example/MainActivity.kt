@@ -58,7 +58,6 @@ import kotlinx.coroutines.withContext
 import com.google.firebase.firestore.FirebaseFirestore
 import com.example.ui.admin.AdminDashboardScreen
 import com.example.ui.auth.AuthScreen
-import com.example.ui.chat.ChatScreen
 import com.example.ui.community.CommunityScreen
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.MyLinkedMembersDialog
@@ -338,9 +337,6 @@ private fun AuthenticatedApp(
     val menusState by viewModel.customMenus.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notifications.collectAsStateWithLifecycle()
     val joinReqState by viewModel.joinRequests.collectAsStateWithLifecycle()
-    val threadsState by viewModel.chatThreads.collectAsStateWithLifecycle()
-    val messagesState by viewModel.activeChatMessages.collectAsStateWithLifecycle()
-    val selectedThreadId by viewModel.selectedChatThreadId.collectAsStateWithLifecycle()
 
     val userProfile = (userProfileState as? UiState.Success)?.data
     val effectiveDisplayName = userProfile?.displayName?.takeIf { it.isNotBlank() } ?: currentUserName
@@ -353,6 +349,7 @@ private fun AuthenticatedApp(
     var showGroupSelector by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var notificationsHistoryMode by remember { mutableStateOf(false) }
     var showClaimMembersDialog by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
 
@@ -499,8 +496,6 @@ private fun AuthenticatedApp(
             val menus = (menusState as? UiState.Success)?.data.orEmpty()
             val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
             val joinReqs = (joinReqState as? UiState.Success)?.data.orEmpty()
-            val threads = (threadsState as? UiState.Success)?.data.orEmpty()
-            val messages = (messagesState as? UiState.Success)?.data.orEmpty()
 
             val myLinkedMemberIds = remember(members, currentUserId) {
                 members.filter { it.linkedUid == currentUserId }.map { it.id }.toSet()
@@ -512,23 +507,51 @@ private fun AuthenticatedApp(
                 context.getSharedPreferences("arisankita_notif_prefs", Context.MODE_PRIVATE)
             }
             val seenKey = "seen_${currentUserId}_${ws.id}"
+            val readIdsKey = "read_ids_${currentUserId}_${ws.id}"
             var lastSeenNotifSeconds by remember(seenKey) {
                 mutableStateOf(notifPrefs.getLong(seenKey, 0L))
             }
-            val unreadCount = remember(notifications, lastSeenNotifSeconds, currentUserId, myLinkedMemberIds) {
+            var readNotifIds by remember(readIdsKey) {
+                mutableStateOf(notifPrefs.getStringSet(readIdsKey, emptySet())?.toSet().orEmpty())
+            }
+            val unreadCount = remember(notifications, readNotifIds, lastSeenNotifSeconds, currentUserId, myLinkedMemberIds) {
                 notifications.count { n ->
-                    val ts = n.createdAt?.seconds ?: 0L
+                    val ts = n.createdAt?.seconds
+                    val isRead = n.id in readNotifIds || (ts != null && ts <= lastSeenNotifSeconds)
                     val relevant = n.targetUid.isBlank() ||
                         n.targetUid == currentUserId ||
                         (n.targetMemberId.isNotBlank() && n.targetMemberId in myLinkedMemberIds)
-                    relevant && ts > lastSeenNotifSeconds
+                    relevant && !isRead
+                }
+            }
+            val markNotificationRead: (String) -> Unit = { notifId ->
+                if (notifId.isNotBlank() && notifId !in readNotifIds) {
+                    val updated = readNotifIds + notifId
+                    readNotifIds = updated
+                    notifPrefs.edit().putStringSet(readIdsKey, HashSet(updated)).apply()
+                    LocalNotificationHelper.cancelActivityNotification(context, notifId.hashCode())
+                }
+            }
+            val markAllNotificationsRead: () -> Unit = {
+                val maxTs = notifications.mapNotNull { it.createdAt?.seconds }.maxOrNull() ?: 0L
+                val newSeen = maxOf(lastSeenNotifSeconds, maxTs)
+                val updatedIds = readNotifIds + notifications.map { it.id }.filter { it.isNotBlank() }
+                lastSeenNotifSeconds = newSeen
+                readNotifIds = updatedIds
+                notifPrefs.edit()
+                    .putLong(seenKey, newSeen)
+                    .putStringSet(readIdsKey, HashSet(updatedIds))
+                    .apply()
+                notifications.forEach { n ->
+                    LocalNotificationHelper.cancelActivityNotification(context, n.id.hashCode())
                 }
             }
             val openNotifications: () -> Unit = {
-                val maxTs = notifications.maxOfOrNull { it.createdAt?.seconds ?: 0L } ?: 0L
-                val newSeen = maxOf(lastSeenNotifSeconds, maxTs)
-                lastSeenNotifSeconds = newSeen
-                notifPrefs.edit().putLong(seenKey, newSeen).apply()
+                notificationsHistoryMode = false
+                showNotificationsDialog = true
+            }
+            val openNotificationsHistory: () -> Unit = {
+                notificationsHistoryMode = true
                 showNotificationsDialog = true
             }
 
@@ -556,10 +579,11 @@ private fun AuthenticatedApp(
                     showGroupSelector = true
                 },
                 onOpenNotifications = openNotifications,
+                onOpenNotificationsHistory = openNotificationsHistory,
                 onOpenProfile = { showProfileDialog = true },
                 onSignOut = handleSignOut
-            ) { _ ->
-                when (currentRoute) {
+            ) { _, route ->
+                when (route) {
                     AppRoute.HOME -> HomeScreen(
                         workspace = ws,
                         currentUserId = currentUserId,
@@ -574,7 +598,6 @@ private fun AuthenticatedApp(
                         onNavigateDraw = { currentRoute = AppRoute.DRAW },
                         onNavigateFinance = { currentRoute = AppRoute.FINANCE },
                         onNavigateMembers = { currentRoute = AppRoute.MEMBERS },
-                        onNavigateChat = { currentRoute = AppRoute.CHAT },
                         onNavigateCommunity = { currentRoute = AppRoute.COMMUNITY },
                         onNavigateAdmin = { currentRoute = AppRoute.ADMIN },
                         onOpenClaimMembers = { showClaimMembersDialog = true },
@@ -590,6 +613,9 @@ private fun AuthenticatedApp(
                         draws = draws,
                         onSaveWinner = { winner, prize, notes ->
                             viewModel.recordDrawWinner(winner, prize, notes)
+                        },
+                        onUpdateCurrentRound = { newRound ->
+                            viewModel.updateCurrentRound(newRound)
                         },
                         onResetCycle = { viewModel.resetCycle(members) },
                     )
@@ -638,32 +664,31 @@ private fun AuthenticatedApp(
                         },
                     )
 
-                    AppRoute.CHAT -> ChatScreen(
-                        workspace = ws,
-                        currentUserId = currentUserId,
-                        isOwner = isOwner,
-                        threads = threads,
-                        selectedThreadId = selectedThreadId,
-                        messages = messages,
-                        onSelectThread = { viewModel.selectChatThread(it) },
-                        onSendMessage = { text, targetUid, targetName ->
-                            viewModel.sendChatMessage(text, targetUid, targetName)
-                        },
-                    )
-
                     AppRoute.MEMBERS -> MembersScreen(
                         isOwner = isOwner,
                         currentUserId = currentUserId,
                         members = members,
                         categories = categories,
+                        draws = draws,
+                        currentRound = ws.currentRound,
                         joinRequests = joinReqs,
                         onOpenClaimMembers = { showClaimMembersDialog = true },
                         onToggleClaim = { member, claim -> viewModel.setMemberClaim(member, claim) },
                         onAddMember = { name, label, role, slot, joinArisan, committeeRole, treasurerCatIds ->
                             viewModel.addMember(name, label, role, slot, joinArisan, committeeRole, treasurerCatIds)
                         },
-                        onUpdateMemberSettings = { member, joinArisan, role, committeeRole, treasurerCatIds ->
-                            viewModel.updateMemberSettings(member, joinArisan, role, committeeRole, treasurerCatIds)
+                        onUpdateMemberSettings = { member, joinArisan, role, committeeRole, treasurerCatIds, wonCurrentCycle, lastWonRound, winCount, syncWorkspaceRoundTo ->
+                            viewModel.updateMemberSettings(
+                                member = member,
+                                joinArisan = joinArisan,
+                                role = role,
+                                committeeRole = committeeRole,
+                                treasurerCategoryIds = treasurerCatIds,
+                                wonCurrentCycle = wonCurrentCycle,
+                                lastWonRound = lastWonRound,
+                                winCount = winCount,
+                                syncWorkspaceRoundTo = syncWorkspaceRoundTo,
+                            )
                         },
                         onDeleteMember = { member ->
                             viewModel.deleteItem("members", member.id, "Anggota")
@@ -802,6 +827,12 @@ private fun AuthenticatedApp(
                     payments = payments,
                     loans = loans,
                     notifications = notifications,
+                    isHistoryView = notificationsHistoryMode,
+                    readNotificationIds = readNotifIds,
+                    lastSeenNotifSeconds = lastSeenNotifSeconds,
+                    onMarkNotificationRead = markNotificationRead,
+                    onMarkAllRead = markAllNotificationsRead,
+                    onSwitchToHistory = { notificationsHistoryMode = true },
                     onOpenClaimMembers = { showClaimMembersDialog = true },
                     onDismiss = { showNotificationsDialog = false }
                 )

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,13 +16,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AssignmentReturn
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
@@ -31,6 +36,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -185,6 +191,12 @@ fun MyLinkedMembersDialog(
     )
 }
 
+private enum class NotificationFilter {
+    MINE,
+    UNREAD,
+    ALL,
+}
+
 @Composable
 fun NotificationsDialog(
     currentUserId: String,
@@ -193,6 +205,12 @@ fun NotificationsDialog(
     payments: List<DuesPayment>,
     loans: List<MemberLoan> = emptyList(),
     notifications: List<ActivityNotification>,
+    isHistoryView: Boolean = false,
+    readNotificationIds: Set<String> = emptySet(),
+    lastSeenNotifSeconds: Long = 0L,
+    onMarkNotificationRead: (String) -> Unit = {},
+    onMarkAllRead: () -> Unit = {},
+    onSwitchToHistory: () -> Unit = {},
     onOpenClaimMembers: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -203,32 +221,89 @@ fun NotificationsDialog(
         myMembers.map { it.id }.toSet()
     }
     val currentPeriod = remember { currentPeriodLabel() }
-    var filterMineOnly by remember { mutableStateOf(myMembers.isNotEmpty()) }
+    var activeFilter by remember(isHistoryView) {
+        mutableStateOf(
+            if (isHistoryView) {
+                if (myMembers.isNotEmpty()) NotificationFilter.MINE else NotificationFilter.ALL
+            } else {
+                NotificationFilter.MINE
+            }
+        )
+    }
 
-    val filteredNotifications = remember(notifications, filterMineOnly, currentUserId, myMemberIds) {
-        if (!filterMineOnly) {
-            notifications
-        } else {
-            notifications.filter { n ->
-                n.targetUid.isBlank() ||
-                    n.targetUid == currentUserId ||
-                    (n.targetMemberId.isNotBlank() && n.targetMemberId in myMemberIds)
+    val isNotifRead: (ActivityNotification) -> Boolean = remember(readNotificationIds, lastSeenNotifSeconds) {
+        { notif ->
+            if (notif.id in readNotificationIds) true
+            else {
+                val ts = notif.createdAt?.seconds
+                ts != null && ts <= lastSeenNotifSeconds
             }
         }
     }
 
+    val isNotifForMine: (ActivityNotification) -> Boolean = remember(currentUserId, myMemberIds) {
+        { n ->
+            n.targetUid.isBlank() ||
+                n.targetUid == currentUserId ||
+                (n.targetMemberId.isNotBlank() && n.targetMemberId in myMemberIds)
+        }
+    }
+
+    val mineAll = remember(notifications, isNotifForMine) {
+        notifications.filter(isNotifForMine)
+    }
+    val unreadAll = remember(notifications, isNotifRead) {
+        notifications.filterNot(isNotifRead)
+    }
+    val mineUnread = remember(mineAll, isNotifRead) {
+        mineAll.filterNot(isNotifRead)
+    }
+
+    val filteredNotifications = remember(
+        isHistoryView,
+        activeFilter,
+        notifications,
+        mineAll,
+        unreadAll,
+        mineUnread
+    ) {
+        if (!isHistoryView) {
+            // In bell popup (unread mode), read notifications are never shown.
+            when (activeFilter) {
+                NotificationFilter.ALL -> unreadAll
+                else -> mineUnread
+            }
+        } else {
+            // In Notifikasi & Aktivitas, full history (read + unread) is visible.
+            when (activeFilter) {
+                NotificationFilter.MINE -> mineAll
+                NotificationFilter.UNREAD -> unreadAll
+                NotificationFilter.ALL -> notifications
+            }
+        }
+    }
+
+    val hasUnreadToMark = if (isHistoryView) unreadAll.isNotEmpty() else filteredNotifications.isNotEmpty()
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Notifikasi & Aktivitas",
+                    text = if (isHistoryView) "Notifikasi & Aktivitas" else "Notifikasi",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isHistoryView) {
+                        "Histori lengkap notifikasi dan aktivitas grup"
+                    } else if (mineUnread.isNotEmpty()) {
+                        "${mineUnread.size} belum dibaca • Ketuk untuk menandai dibaca"
+                    } else {
+                        "Notifikasi yang sudah dibaca tidak tampil di sini"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
@@ -237,118 +312,166 @@ fun NotificationsDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Linked member payment summary strip
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                if (isHistoryView) {
+                    // Linked member payment summary strip lives in full Notifikasi & Aktivitas view
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "Status Arisan & Iuran Saya",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            TextButton(
-                                onClick = {
-                                    onDismiss()
-                                    onOpenClaimMembers()
-                                },
-                                modifier = Modifier.testTag("notif_manage_linked_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Outlined.ManageAccounts, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (myMembers.isEmpty()) "Pilih Nama" else "Atur (${myMembers.size})")
+                                Text(
+                                    text = "Status Arisan & Iuran Saya",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                TextButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenClaimMembers()
+                                    },
+                                    modifier = Modifier.testTag("notif_manage_linked_button")
+                                ) {
+                                    Icon(Icons.Outlined.ManageAccounts, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (myMembers.isEmpty()) "Pilih Nama" else "Atur (${myMembers.size})")
+                                }
                             }
-                        }
-                        if (myMembers.isEmpty()) {
-                            Text(
-                                text = "Pilih nama anggota milik Anda (bisa lebih dari 1) agar status pelunasan arisan dan iuran tampil otomatis di sini.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            )
-                        } else {
-                            Text(
-                                text = "Periode $currentPeriod",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
-                            )
-                            myMembers.forEach { member ->
-                                val relevantCats = categories.filter { cat ->
-                                    cat.categoryType != "arisan" || member.joinArisan
-                                }
-                                val summaryText = if (relevantCats.isEmpty()) {
-                                    "Belum ada kategori iuran"
-                                } else {
-                                    relevantCats.joinToString(" • ") { cat ->
-                                        val isPaid = payments.any { p ->
-                                            p.memberId == member.id &&
-                                                p.categoryId == cat.id &&
-                                                p.period == currentPeriod &&
-                                                p.status == "lunas"
-                                        }
-                                        "${cat.name}: ${if (isPaid) "Lunas" else "Belum"}"
+                            if (myMembers.isEmpty()) {
+                                Text(
+                                    text = "Pilih nama anggota milik Anda (bisa lebih dari 1) agar status pelunasan arisan dan iuran tampil otomatis di sini.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            } else {
+                                Text(
+                                    text = "Periode $currentPeriod",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                                )
+                                myMembers.forEach { member ->
+                                    val relevantCats = categories.filter { cat ->
+                                        cat.categoryType != "arisan" || member.joinArisan
                                     }
-                                }
-                                val memberLoans = loans.filter { it.memberId == member.id }
-                                val totalKekurangan = memberLoans.sumOf { it.remainingAmount }
-                                val activeLoanCount = memberLoans.count { it.remainingAmount > 0L }
-                                val loanStatusText = when {
-                                    totalKekurangan > 0L ->
-                                        "Kekurangan Pinjaman: ${formatRupiah(totalKekurangan)} ($activeLoanCount aktif)"
-                                    memberLoans.isNotEmpty() ->
-                                        "Pinjaman / Kekurangan: Nihil (Lunas)"
-                                    else ->
-                                        "Pinjaman / Kekurangan: Nihil"
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = member.name,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                    Text(
-                                        text = summaryText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
-                                    )
-                                    Text(
-                                        text = loanStatusText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (totalKekurangan > 0L) FontWeight.Bold else FontWeight.SemiBold,
-                                        color = if (totalKekurangan > 0L) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.primary
-                                    )
+                                    val summaryText = if (relevantCats.isEmpty()) {
+                                        "Belum ada kategori iuran"
+                                    } else {
+                                        relevantCats.joinToString(" • ") { cat ->
+                                            val isPaid = payments.any { p ->
+                                                p.memberId == member.id &&
+                                                    p.categoryId == cat.id &&
+                                                    p.period == currentPeriod &&
+                                                    p.status == "lunas"
+                                            }
+                                            "${cat.name}: ${if (isPaid) "Lunas" else "Belum"}"
+                                        }
+                                    }
+                                    val memberLoans = loans.filter { it.memberId == member.id }
+                                    val totalKekurangan = memberLoans.sumOf { it.remainingAmount }
+                                    val activeLoanCount = memberLoans.count { it.remainingAmount > 0L }
+                                    val loanStatusText = when {
+                                        totalKekurangan > 0L ->
+                                            "Kekurangan Pinjaman: ${formatRupiah(totalKekurangan)} ($activeLoanCount aktif)"
+                                        memberLoans.isNotEmpty() ->
+                                            "Pinjaman / Kekurangan: Nihil (Lunas)"
+                                        else ->
+                                            "Pinjaman / Kekurangan: Nihil"
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = member.name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = summaryText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
+                                        )
+                                        Text(
+                                            text = loanStatusText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (totalKekurangan > 0L) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = if (totalKekurangan > 0L) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Filter chips
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = filterMineOnly,
-                        onClick = { filterMineOnly = true },
-                        label = { Text("Untuk Saya") },
-                        modifier = Modifier.testTag("notif_filter_mine")
-                    )
-                    FilterChip(
-                        selected = !filterMineOnly,
-                        onClick = { filterMineOnly = false },
-                        label = { Text("Semua (${notifications.size})") },
-                        modifier = Modifier.testTag("notif_filter_all")
-                    )
+                // Filter chips row (horizontally scrollable for larger font scales)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isHistoryView) {
+                        FilterChip(
+                            selected = activeFilter == NotificationFilter.MINE,
+                            onClick = { activeFilter = NotificationFilter.MINE },
+                            label = { Text("Untuk Saya (${mineAll.size})") },
+                            modifier = Modifier.testTag("notif_filter_mine")
+                        )
+                        FilterChip(
+                            selected = activeFilter == NotificationFilter.UNREAD,
+                            onClick = { activeFilter = NotificationFilter.UNREAD },
+                            label = { Text("Belum Dibaca (${unreadAll.size})") },
+                            modifier = Modifier.testTag("notif_filter_unread")
+                        )
+                        FilterChip(
+                            selected = activeFilter == NotificationFilter.ALL,
+                            onClick = { activeFilter = NotificationFilter.ALL },
+                            label = { Text("Semua (${notifications.size})") },
+                            modifier = Modifier.testTag("notif_filter_all")
+                        )
+                    } else if (unreadAll.size > mineUnread.size) {
+                        FilterChip(
+                            selected = activeFilter != NotificationFilter.ALL,
+                            onClick = { activeFilter = NotificationFilter.MINE },
+                            label = { Text("Untuk Saya (${mineUnread.size})") },
+                            modifier = Modifier.testTag("notif_filter_mine")
+                        )
+                        FilterChip(
+                            selected = activeFilter == NotificationFilter.ALL,
+                            onClick = { activeFilter = NotificationFilter.ALL },
+                            label = { Text("Semua (${unreadAll.size})") },
+                            modifier = Modifier.testTag("notif_filter_all")
+                        )
+                    }
+                }
+
+                if (hasUnreadToMark) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = onMarkAllRead,
+                            modifier = Modifier.testTag("notif_mark_all_read_button")
+                        ) {
+                            Icon(
+                                Icons.Outlined.DoneAll,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Tandai Semua Dibaca")
+                        }
+                    }
                 }
 
                 if (filteredNotifications.isEmpty()) {
@@ -363,16 +486,28 @@ fun NotificationsDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                Icons.Outlined.Notifications,
+                                if (isHistoryView) Icons.Outlined.Notifications else Icons.Outlined.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(28.dp)
                             )
                             Text(
-                                text = "Belum ada notifikasi aktivitas.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = when {
+                                    !isHistoryView -> "Semua notifikasi sudah dibaca."
+                                    activeFilter == NotificationFilter.UNREAD -> "Tidak ada notifikasi yang belum dibaca."
+                                    else -> "Belum ada histori notifikasi aktivitas."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                            if (!isHistoryView) {
+                                Text(
+                                    text = "Histori notifikasi dapat dilihat di menu Notifikasi & Aktivitas.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 } else {
@@ -385,16 +520,26 @@ fun NotificationsDialog(
                         items(filteredNotifications, key = { it.id }) { notif ->
                             val isForMyName = notif.targetUid == currentUserId ||
                                 (notif.targetMemberId.isNotBlank() && notif.targetMemberId in myMemberIds)
+                            val read = isNotifRead(notif)
                             val visual = notificationVisualFor(notif.notifType)
                             Surface(
-                                color = if (isForMyName) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                else MaterialTheme.colorScheme.surface,
+                                color = when {
+                                    !read && isForMyName -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    !read -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                },
                                 shape = RoundedCornerShape(12.dp),
-                                tonalElevation = 1.dp,
-                                modifier = Modifier.fillMaxWidth()
+                                tonalElevation = if (!read) 1.dp else 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !read) {
+                                        onMarkNotificationRead(notif.id)
+                                    }
+                                    .testTag("notif_item_${notif.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = if (!read) 4.dp else 10.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
@@ -402,13 +547,13 @@ fun NotificationsDialog(
                                         modifier = Modifier
                                             .size(34.dp)
                                             .clip(CircleShape)
-                                            .background(visual.bgColor),
+                                            .background(visual.bgColor.copy(alpha = if (read) 0.6f else 1f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = visual.icon,
                                             contentDescription = null,
-                                            tint = visual.tintColor,
+                                            tint = visual.tintColor.copy(alpha = if (read) 0.7f else 1f),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -424,7 +569,9 @@ fun NotificationsDialog(
                                             Text(
                                                 text = notif.title,
                                                 style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
+                                                fontWeight = if (!read) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (!read) MaterialTheme.colorScheme.onSurface
+                                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                                 modifier = Modifier.weight(1f),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -444,21 +591,79 @@ fun NotificationsDialog(
                                                     )
                                                 }
                                             }
+                                            if (!read && isHistoryView) {
+                                                Spacer(Modifier.width(4.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = MaterialTheme.colorScheme.primary
+                                                ) {
+                                                    Text(
+                                                        text = "Baru",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                         Text(
                                             text = notif.body,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Text(
-                                            text = notif.dateLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = notif.dateLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                            )
+                                            if (isHistoryView && read) {
+                                                Text(
+                                                    text = "• Dibaca",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (!read) {
+                                        IconButton(
+                                            onClick = { onMarkNotificationRead(notif.id) },
+                                            modifier = Modifier.testTag("notif_mark_read_${notif.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = "Tandai sudah dibaca",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                if (!isHistoryView) {
+                    HorizontalDivider()
+                    OutlinedButton(
+                        onClick = onSwitchToHistory,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("notif_open_history_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Lihat Histori (Notifikasi & Aktivitas)")
                     }
                 }
             }
