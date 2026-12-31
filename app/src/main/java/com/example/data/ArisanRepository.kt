@@ -339,6 +339,216 @@ class ArisanRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun deleteWorkspace(workspace: Workspace): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        if (workspace.ownerId != uid) {
+            return Result.failure(IllegalAccessException("Hanya pembuat grup yang dapat menghapus grup ini."))
+        }
+        val wsRef = db.collection("workspaces").document(workspace.id)
+        return try {
+            // 1. Delete chat threads and nested messages
+            val threadSnap = wsRef.collection("chat_threads")
+                .whereEqualTo("ownerId", uid)
+                .get()
+                .await()
+            val chatRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            for (threadDoc in threadSnap.documents) {
+                val msgSnap = threadDoc.reference.collection("messages")
+                    .whereEqualTo("ownerId", uid)
+                    .get()
+                    .await()
+                msgSnap.documents.forEach { chatRefs.add(it.reference) }
+                chatRefs.add(threadDoc.reference)
+            }
+            for (chunk in chatRefs.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+
+            // 2. Delete direct workspace subcollections
+            val subcollections = listOf(
+                "join_requests",
+                "members",
+                "dues_categories",
+                "dues_payments",
+                "transactions",
+                "draws",
+                "announcements",
+                "gallery_items",
+                "custom_menus",
+                "notifications",
+                "loans",
+            )
+            val subRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            for (col in subcollections) {
+                val snap = wsRef.collection(col)
+                    .whereEqualTo("ownerId", uid)
+                    .get()
+                    .await()
+                snap.documents.forEach { subRefs.add(it.reference) }
+            }
+            for (chunk in subRefs.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+
+            // 3. Delete invite code record if owned by this workspace & creator
+            val code = workspace.inviteCode.trim()
+            if (code.isNotEmpty()) {
+                val codeRef = db.collection("invite_codes").document(code)
+                val codeSnap = codeRef.get().await()
+                if (codeSnap.exists() &&
+                    codeSnap.getString("workspaceId") == workspace.id &&
+                    codeSnap.getString("ownerId") == uid
+                ) {
+                    codeRef.delete().await()
+                }
+            }
+
+            // 4. Delete the workspace document itself
+            wsRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, wsRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinWorkspaceDirectly(
+        inviteCodeRaw: String,
+    ): Result<Pair<String, String>> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val cleanCode = inviteCodeRaw.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9_\\-]"), "").take(20)
+        if (cleanCode.length < 4) return Result.failure(IllegalArgumentException("Kode undangan minimal 4 karakter."))
+        return try {
+            val codeSnap = db.collection("invite_codes").document(cleanCode).get().await()
+            if (!codeSnap.exists() || codeSnap.getBoolean("active") != true) {
+                return Result.failure(IllegalArgumentException("Kode grup tidak ditemukan atau sudah tidak aktif."))
+            }
+            val wsId = codeSnap.getString("workspaceId")
+                ?: return Result.failure(IllegalStateException("Data grup tidak lengkap."))
+            val wsOwnerId = codeSnap.getString("ownerId")
+                ?: return Result.failure(IllegalStateException("Data pengurus grup tidak lengkap."))
+            val wsName = codeSnap.getString("workspaceName") ?: "Grup Arisan"
+            val wsRef = db.collection("workspaces").document(wsId)
+
+            val existingWsSnap = try {
+                wsRef.get().await()
+            } catch (_: Exception) {
+                null
+            }
+            if (existingWsSnap == null || !existingWsSnap.exists()) {
+                wsRef.update(
+                    mapOf(
+                        "memberUids" to FieldValue.arrayUnion(uid),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+
+            syncSelfIntoWorkspaceSubcollections(wsId, wsOwnerId)
+            Result.success(wsId to wsName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "invite_codes/$cleanCode")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncSelfIntoWorkspaceSubcollections(
+        workspaceId: String,
+        ownerId: String,
+    ): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        if (ownerId.isBlank() || ownerId == uid) return Result.success(Unit)
+        val wsRef = db.collection("workspaces").document(workspaceId)
+        return try {
+            val collections = listOf(
+                "members", "dues_categories", "dues_payments",
+                "transactions", "draws", "announcements", "custom_menus", "notifications", "loans"
+            )
+            for (col in collections) {
+                val snap = wsRef.collection(col).whereEqualTo("ownerId", ownerId).get().await()
+                val docsToUpdate = snap.documents.filter { doc ->
+                    val current = (doc.get("memberUids") as? List<*>)
+                        ?.filterIsInstance<String>()
+                        .orEmpty()
+                    uid !in current
+                }
+                for (chunk in docsToUpdate.chunked(400)) {
+                    val batch = db.batch()
+                    for (doc in chunk) {
+                        val current = (doc.get("memberUids") as? List<*>)
+                            ?.filterIsInstance<String>()
+                            .orEmpty()
+                        val updated = (current + uid).distinct().take(100)
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "memberUids" to updated,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, wsRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncMemberUidsAcrossSubcollections(workspace: Workspace): Result<Unit> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        if (workspace.ownerId != uid || workspace.memberUids.isEmpty()) return Result.success(Unit)
+        val wsRef = db.collection("workspaces").document(workspace.id)
+        val targetUids = workspace.memberUids.distinct().take(100)
+        return try {
+            val collections = listOf(
+                "members", "dues_categories", "dues_payments",
+                "transactions", "draws", "announcements", "custom_menus", "notifications", "loans"
+            )
+            for (col in collections) {
+                val snap = wsRef.collection(col).whereEqualTo("ownerId", uid).get().await()
+                val docsToUpdate = snap.documents.filter { doc ->
+                    val current = (doc.get("memberUids") as? List<*>)
+                        ?.filterIsInstance<String>()
+                        ?.toSet()
+                        .orEmpty()
+                    !current.containsAll(targetUids)
+                }
+                for (chunk in docsToUpdate.chunked(400)) {
+                    val batch = db.batch()
+                    for (doc in chunk) {
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "memberUids" to targetUids,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, wsRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun submitJoinRequest(inviteCodeRaw: String, displayName: String, note: String): Result<String> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         val cleanCode = inviteCodeRaw.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9_\\-]"), "").take(20)
@@ -432,23 +642,6 @@ class ArisanRepository(private val db: FirebaseFirestore) {
                     }
                 }
             }
-
-            // Add member row automatically
-            val nextSlot = (wsRef.collection("members").whereEqualTo("ownerId", uid).get().await().size() + 1).toLong()
-            wsRef.collection("members").document().set(
-                mapOf(
-                    "ownerId" to uid,
-                    "memberUids" to newMemberUids,
-                    "name" to request.displayName.take(80),
-                    "role" to "anggota",
-                    "slotNumber" to nextSlot,
-                    "winCount" to 0L,
-                    "wonCurrentCycle" to false,
-                    "linkedUid" to request.userId,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
 
             Result.success(Unit)
         } catch (e: CancellationException) {

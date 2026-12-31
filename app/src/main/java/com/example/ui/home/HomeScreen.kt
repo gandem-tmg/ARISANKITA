@@ -91,6 +91,7 @@ import com.example.ui.theme.JetBrainsMono
 @Composable
 fun HomeScreen(
     workspace: Workspace,
+    currentUserId: String,
     isOwner: Boolean,
     members: List<ArisanMember>,
     categories: List<DuesCategory>,
@@ -105,8 +106,12 @@ fun HomeScreen(
     onNavigateChat: () -> Unit,
     onNavigateCommunity: () -> Unit,
     onNavigateAdmin: () -> Unit,
+    onOpenClaimMembers: () -> Unit,
     onUpdateMeetingSchedule: (MeetingScheduleConfig, location: String) -> Unit,
 ) {
+    val myLinkedMembers = remember(members, currentUserId) {
+        members.filter { it.linkedUid == currentUserId }
+    }
     val totalIncome = remember(transactions) {
         transactions.filter { it.txType == "pemasukan" }.sumOf { it.amount }
     }
@@ -447,6 +452,65 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text("Bagikan Undangan ke WhatsApp")
+                    }
+                }
+            }
+        }
+
+        // Prompt for group members who have not yet chosen an arisan name set by pengurus
+        if (!isOwner && myLinkedMembers.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollReveal(index = 2)
+                        .testTag("home_claim_name_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Groups,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Anda Masuk sebagai Anggota Grup",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            text = if (members.isNotEmpty()) {
+                                "Jika ingin ikut arisan, tetapkan nama Anda dari daftar yang sudah diatur oleh pengurus."
+                            } else {
+                                "Daftar peserta arisan belum dibuat pengurus. Anda tetap bisa memantau jadwal, pengumuman, keuangan, dan chat pengurus."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f)
+                        )
+                        if (members.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onOpenClaimMembers,
+                                    modifier = Modifier.testTag("home_claim_name_button")
+                                ) {
+                                    Text("Tetapkan Nama Saya")
+                                }
+                                TextButton(onClick = onNavigateMembers) {
+                                    Text("Lihat Daftar")
+                                }
+                            }
+                        }
                     }
                 }
             }

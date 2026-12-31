@@ -101,7 +101,7 @@ fun MyLinkedMembersDialog(
 
                 if (members.isEmpty()) {
                     Text(
-                        text = "Belum ada daftar anggota di grup ini.",
+                        text = "Belum ada daftar nama peserta arisan yang diatur oleh pengurus di grup ini.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

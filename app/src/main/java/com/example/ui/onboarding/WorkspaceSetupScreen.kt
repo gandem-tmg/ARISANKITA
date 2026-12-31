@@ -1,15 +1,18 @@
 package com.example.ui.onboarding
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.GroupAdd
@@ -31,6 +35,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,7 +70,11 @@ fun WorkspaceSetupScreen(
     userName: String,
     isBusy: Boolean,
     initialJoinCode: String? = null,
+    initialMode: String = "pick",
+    canGoBack: Boolean = false,
+    snackbarHostState: SnackbarHostState? = null,
     onClearPendingJoinCode: () -> Unit = {},
+    onBack: () -> Unit = {},
     onCreateWorkspace: (
         name: String,
         description: String,
@@ -74,10 +85,19 @@ fun WorkspaceSetupScreen(
         seedStarter: Boolean,
         iconUrl: String,
     ) -> Unit,
-    onRequestJoin: (code: String, note: String) -> Unit,
+    onRequestJoin: (code: String) -> Unit,
     onSignOut: () -> Unit,
 ) {
-    var mode by remember { mutableStateOf(if (!initialJoinCode.isNullOrBlank()) "join" else "pick") } // pick | create | join
+    BackHandler(enabled = canGoBack && !isBusy) {
+        onBack()
+    }
+    var mode by remember(initialMode, initialJoinCode) {
+        mutableStateOf(
+            if (!initialJoinCode.isNullOrBlank()) "join"
+            else if (initialMode in listOf("pick", "create", "join")) initialMode
+            else "pick"
+        )
+    } // pick | create | join
     var groupName by remember { mutableStateOf("Arisan Guyub RT 05") }
     var description by remember { mutableStateOf("Arisan bulanan dan silaturahmi warga") }
     var inviteCode by remember { mutableStateOf("GUYUB${(10..99).random()}") }
@@ -102,12 +122,10 @@ fun WorkspaceSetupScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var joinCode by remember { mutableStateOf(initialJoinCode.orEmpty()) }
-    var joinNote by remember { mutableStateOf("") }
-    var submittedGroup by remember { mutableStateOf<String?>(null) }
     var scanStatusMessage by remember {
         mutableStateOf(
             if (!initialJoinCode.isNullOrBlank()) {
-                "Kode grup \"$initialJoinCode\" sudah terisi otomatis. Tambahkan catatan bila perlu lalu tekan Kirim Permintaan."
+                "Kode grup \"$initialJoinCode\" sudah terisi otomatis. Tekan Gabung Grup untuk masuk."
             } else null
         )
     }
@@ -117,59 +135,80 @@ fun WorkspaceSetupScreen(
         if (!initialJoinCode.isNullOrBlank()) {
             joinCode = initialJoinCode
             mode = "join"
-            scanStatusMessage = "Kode grup \"$initialJoinCode\" sudah terisi otomatis. Tambahkan catatan bila perlu lalu tekan Kirim Permintaan."
+            scanStatusMessage = "Kode grup \"$initialJoinCode\" sudah terisi otomatis. Tekan Gabung Grup untuk masuk."
             scanErrorMessage = null
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Column(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.logo_arisankita),
-                        contentDescription = "Logo ArisanKita",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(3.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Halo, ${userName.substringBefore(' ')}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Pilih peran Anda untuk mulai menggunakan ArisanKita",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onSignOut) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.Logout,
-                        contentDescription = "Keluar akun"
-                    )
-                }
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(snackbarHostState)
             }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (canGoBack) {
+                        IconButton(
+                            onClick = onBack,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("setup_back_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Kembali"
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.logo_arisankita),
+                                contentDescription = "Logo ArisanKita",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Halo, ${userName.substringBefore(' ')}",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (canGoBack) "Tambah atau gabung grup arisan lainnya" else "Pilih peran Anda untuk mulai menggunakan ArisanKita",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onSignOut) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Logout,
+                            contentDescription = "Keluar akun"
+                        )
+                    }
+                }
 
             Spacer(Modifier.height(20.dp))
 
@@ -283,7 +322,10 @@ fun WorkspaceSetupScreen(
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedButton(
-                                    onClick = { mode = "pick" },
+                                    onClick = {
+                                        if (canGoBack && initialMode == "create") onBack()
+                                        else mode = "pick"
+                                    },
                                     enabled = !isBusy,
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -369,7 +411,7 @@ fun WorkspaceSetupScreen(
                                         context = context,
                                         onCodeScanned = { scannedCode ->
                                             joinCode = scannedCode
-                                            scanStatusMessage = "Kode QR terbaca: $scannedCode. Tambahkan catatan bila perlu lalu tekan Kirim Permintaan."
+                                            scanStatusMessage = "Kode QR terbaca: $scannedCode. Tekan Gabung Grup untuk masuk."
                                         },
                                         onError = { err ->
                                             scanErrorMessage = err
@@ -421,32 +463,24 @@ fun WorkspaceSetupScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("join_code_input")
                             )
-                            OutlinedTextField(
-                                value = joinNote,
-                                onValueChange = { joinNote = it.take(150) },
-                                label = { Text("Catatan / Blok Rumah (opsional)") },
-                                singleLine = true,
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
-                            )
-                            if (submittedGroup != null) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Permintaan bergabung ke \"$submittedGroup\" sudah terkirim. Setelah disetujui pengurus, data grup otomatis muncul di sini.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
+                            ) {
+                                Text(
+                                    text = "Setelah masuk, Anda terdaftar sebagai Anggota Grup. Jika ingin ikut arisan, pilih nama Anda yang sudah diatur oleh pengurus.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedButton(
                                     onClick = {
                                         onClearPendingJoinCode()
-                                        mode = "pick"
+                                        if (canGoBack && initialMode == "join") onBack()
+                                        else mode = "pick"
                                     },
                                     enabled = !isBusy,
                                     modifier = Modifier.weight(1f)
@@ -455,8 +489,7 @@ fun WorkspaceSetupScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        onRequestJoin(joinCode, joinNote)
-                                        submittedGroup = joinCode
+                                        onRequestJoin(joinCode)
                                         onClearPendingJoinCode()
                                     },
                                     enabled = !isBusy && joinCode.trim().length >= 4,
@@ -466,7 +499,7 @@ fun WorkspaceSetupScreen(
                                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                                         Spacer(Modifier.width(8.dp))
                                     }
-                                    Text("Kirim Permintaan")
+                                    Text("Gabung Grup")
                                 }
                             }
                         }
@@ -474,6 +507,7 @@ fun WorkspaceSetupScreen(
                 }
             }
         }
+    }
     }
 }
 

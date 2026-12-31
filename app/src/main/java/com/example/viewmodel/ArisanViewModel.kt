@@ -312,6 +312,30 @@ class ArisanViewModel(
         }
     }
 
+    fun deleteWorkspace(
+        workspace: Workspace,
+        onDeleted: (deletedActive: Boolean) -> Unit = {},
+    ) {
+        val wasActive = activeWorkspace.value?.id == workspace.id
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteWorkspace(workspace)
+            _isBusy.value = false
+            res.onSuccess {
+                if (_selectedWorkspaceId.value == workspace.id || wasActive) {
+                    _selectedWorkspaceId.value = null
+                    seenAnnouncementIds = null
+                    seenNotificationIds = null
+                    _selectedChatThreadId.value = null
+                }
+                _snackbarMessage.tryEmit("Grup \"${workspace.name}\" berhasil dihapus.")
+                onDeleted(wasActive)
+            }.onFailure { err ->
+                _snackbarMessage.tryEmit(friendlyIndonesianError(err))
+            }
+        }
+    }
+
     fun updateWorkspaceSettings(
         name: String,
         description: String,
@@ -378,14 +402,40 @@ class ArisanViewModel(
         }
     }
 
-    fun requestJoinWorkspace(code: String, note: String, onSubmitted: (String) -> Unit = {}) {
+    private var lastSyncedMemberUidsSignature: String? = null
+    private var lastSelfSyncedWorkspaceId: String? = null
+
+    fun syncMemberUidsIfNeeded(workspace: Workspace) {
+        if (workspace.ownerId != currentUserId || workspace.memberUids.isEmpty()) return
+        val sig = "${workspace.id}:${workspace.memberUids.sorted().joinToString(",")}"
+        if (sig == lastSyncedMemberUidsSignature) return
+        lastSyncedMemberUidsSignature = sig
+        viewModelScope.launch {
+            repository.syncMemberUidsAcrossSubcollections(workspace)
+        }
+    }
+
+    fun syncSelfMemberUidsIfNeeded(workspace: Workspace) {
+        if (workspace.ownerId == currentUserId || workspace.id == lastSelfSyncedWorkspaceId) return
+        lastSelfSyncedWorkspaceId = workspace.id
+        viewModelScope.launch {
+            repository.syncSelfIntoWorkspaceSubcollections(workspace.id, workspace.ownerId)
+        }
+    }
+
+    fun requestJoinWorkspace(code: String, onJoined: (String) -> Unit = {}) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.submitJoinRequest(code, currentUserName, note)
+            val res = repository.joinWorkspaceDirectly(code)
             _isBusy.value = false
-            res.onSuccess { wsName ->
-                _snackbarMessage.tryEmit("Permintaan bergabung ke \"$wsName\" dikirim ke pengurus.")
-                onSubmitted(wsName)
+            res.onSuccess { (wsId, wsName) ->
+                seenAnnouncementIds = null
+                seenNotificationIds = null
+                lastSelfSyncedWorkspaceId = wsId
+                _selectedWorkspaceId.value = wsId
+                _selectedChatThreadId.value = null
+                _snackbarMessage.tryEmit("Berhasil bergabung sebagai anggota grup \"$wsName\"!")
+                onJoined(wsName)
             }.onFailure { err ->
                 _snackbarMessage.tryEmit(friendlyIndonesianError(err))
             }

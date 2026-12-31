@@ -211,7 +211,7 @@ fun MembersScreen(
                                 text = if (myLinked.isNotEmpty()) {
                                     "Terhubung (${myLinked.size}): " + myLinked.joinToString(", ") { it.name }
                                 } else {
-                                    "Pilih 1 atau lebih nama anggota agar notifikasi arisan & iuran masuk ke akun Anda."
+                                    "Anda terdaftar sebagai anggota grup. Jika ikut arisan, pilih nama yang sudah diatur oleh pengurus agar terhubung ke akun Anda."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)

@@ -611,3 +611,114 @@ test("Member loans and repayments enforce remainingAmount math and owner permiss
     })
   );
 });
+
+test("User joins workspace as group member only and must claim a pre-arranged name to join arisan", async () => {
+  await seedWorkspace();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const wsRef = outsiderDb.collection("workspaces").doc(WORKSPACE_ID);
+  const ts = nowPast();
+
+  // Admin creates a pre-arranged unclaimed member slot before outsider joins
+  await assertSucceeds(
+    adminDb
+      .collection("workspaces")
+      .doc(WORKSPACE_ID)
+      .collection("members")
+      .doc("m_pre")
+      .set({
+        ownerId: ADMIN_UID,
+        memberUids: [ADMIN_UID, MEMBER_UID],
+        name: "Pak Agus",
+        contactLabel: "Blok D-01",
+        role: "anggota",
+        slotNumber: 3,
+        winCount: 0,
+        wonCurrentCycle: false,
+        joinArisan: true,
+        linkedUid: "",
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Cannot add someone else or modify name during self-join
+  await assertFails(
+    wsRef.update({
+      memberUids: [ADMIN_UID, MEMBER_UID, "fake_other_uid"],
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    wsRef.update({
+      name: "Hijacked Group",
+      memberUids: [ADMIN_UID, MEMBER_UID, OUTSIDER_UID],
+      updatedAt: ts,
+    })
+  );
+
+  // Valid self-join into group succeeds
+  await assertSucceeds(
+    wsRef.update({
+      memberUids: [ADMIN_UID, MEMBER_UID, OUTSIDER_UID],
+      updatedAt: ts,
+    })
+  );
+
+  // Joined group member CANNOT create their own arisan member slot (must be arranged by pengurus)
+  await assertFails(
+    wsRef.collection("members").doc(OUTSIDER_UID).set({
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID, OUTSIDER_UID],
+      name: "Pak Agus",
+      contactLabel: "Blok D-01",
+      role: "anggota",
+      slotNumber: 3,
+      winCount: 0,
+      wonCurrentCycle: false,
+      linkedUid: OUTSIDER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Joined group member can list pre-arranged members via ownerId and self-append UID to memberUids
+  await assertSucceeds(
+    wsRef.collection("members").where("ownerId", "==", ADMIN_UID).get()
+  );
+  await assertSucceeds(
+    wsRef.collection("members").doc("m_pre").update({
+      memberUids: [ADMIN_UID, MEMBER_UID, OUTSIDER_UID],
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Cannot alter name/role when appending memberUids
+  await assertFails(
+    wsRef.collection("members").doc("m_pre").update({
+      name: "Hijacked Name",
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+
+  // Joined group member can claim the pre-arranged arisan name
+  await assertSucceeds(
+    wsRef.collection("members").doc("m_pre").update({
+      linkedUid: OUTSIDER_UID,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Inactive invite code blocks self-join
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("invite_codes").doc("RT052026").update({ active: false });
+  });
+  const secondOutsiderDb = testEnv.authenticatedContext("outsider_004").firestore();
+  await assertFails(
+    secondOutsiderDb.collection("workspaces").doc(WORKSPACE_ID).update({
+      memberUids: [ADMIN_UID, MEMBER_UID, OUTSIDER_UID, "outsider_004"],
+      updatedAt: ts,
+    })
+  );
+});
+

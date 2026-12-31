@@ -2,6 +2,7 @@ package com.example.ui.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -22,20 +24,17 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -55,20 +54,19 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
-import com.example.data.FontScaleMode
-import com.example.data.ThemeMode
 import com.example.ui.components.GroupIcon
 import com.example.ui.components.SyncStatusPill
 import com.example.ui.components.UserAvatar
@@ -86,6 +84,7 @@ enum class AppRoute(
     CHAT("Chat", Icons.Filled.Forum, Icons.Outlined.Forum, true),
     MEMBERS("Anggota", Icons.Outlined.Groups, Icons.Outlined.Groups, false),
     ADMIN("Pengurus", Icons.Outlined.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, false),
+    SETTINGS("Pengaturan", Icons.Outlined.Settings, Icons.Outlined.Settings, false),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,19 +95,16 @@ fun AppShell(
     workspaceIconUrl: String,
     isOwner: Boolean,
     isOnline: Boolean,
-    themeMode: ThemeMode,
-    fontScaleMode: FontScaleMode = FontScaleMode.STANDARD,
+    workspaceCount: Int = 1,
     userDisplayName: String,
     userPhotoUrl: String,
     googlePhotoUrl: String,
     unreadNotificationCount: Int = 0,
     snackbarHostState: SnackbarHostState,
     onSelectRoute: (AppRoute) -> Unit,
-    onSelectThemeMode: (ThemeMode) -> Unit,
-    onSelectFontScaleMode: (FontScaleMode) -> Unit = {},
+    onOpenGroupSelector: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenProfile: () -> Unit,
-    onCheckUpdate: () -> Unit = {},
     onSignOut: () -> Unit,
     content: @Composable (Modifier) -> Unit,
 ) {
@@ -151,13 +147,38 @@ fun AppShell(
                         }
                     },
                     title = {
-                        Text(
-                            text = if (currentRoute == AppRoute.HOME) workspaceName else currentRoute.label,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (currentRoute == AppRoute.HOME && workspaceCount > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable(onClick = onOpenGroupSelector)
+                                    .testTag("topbar_switch_group_button")
+                            ) {
+                                Text(
+                                    text = workspaceName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = "Pilih grup arisan",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = if (currentRoute == AppRoute.HOME) workspaceName else currentRoute.label,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     },
                     actions = {
                         SyncStatusPill(isOnline = isOnline)
@@ -200,12 +221,26 @@ fun AppShell(
                                 onClick = { showMenu = true },
                                 modifier = Modifier.testTag("topbar_more_button")
                             ) {
-                                Icon(Icons.Outlined.MoreVert, contentDescription = "Menu lainnya & tema")
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "Menu lainnya & pengaturan")
                             }
                             DropdownMenu(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (workspaceCount > 1) "Pilih / Kelola Grup ($workspaceCount)"
+                                            else "Daftar & Buat Grup"
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Outlined.SwapHoriz, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenGroupSelector()
+                                    },
+                                    modifier = Modifier.testTag("topbar_group_list_menu_item")
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Profil Saya") },
                                     leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
@@ -233,56 +268,6 @@ fun AppShell(
                                     },
                                     modifier = Modifier.testTag("topbar_notifications_menu_item")
                                 )
-                                HorizontalDivider()
-                                ThemeMode.entries.forEach { mode ->
-                                    val icon = when (mode) {
-                                        ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
-                                        ThemeMode.LIGHT -> Icons.Outlined.LightMode
-                                        ThemeMode.DARK -> Icons.Outlined.DarkMode
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text(mode.label) },
-                                        leadingIcon = { Icon(icon, contentDescription = null) },
-                                        trailingIcon = {
-                                            if (themeMode == mode) {
-                                                Icon(
-                                                    Icons.Outlined.Check,
-                                                    contentDescription = "Aktif",
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            onSelectThemeMode(mode)
-                                            showMenu = false
-                                        },
-                                        modifier = Modifier.testTag("theme_option_${mode.storageKey}")
-                                    )
-                                }
-                                HorizontalDivider()
-                                FontScaleMode.entries.forEach { scaleMode ->
-                                    DropdownMenuItem(
-                                        text = { Text(scaleMode.label) },
-                                        leadingIcon = {
-                                            Icon(Icons.Outlined.FormatSize, contentDescription = null)
-                                        },
-                                        trailingIcon = {
-                                            if (fontScaleMode == scaleMode) {
-                                                Icon(
-                                                    Icons.Outlined.Check,
-                                                    contentDescription = "Aktif",
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            onSelectFontScaleMode(scaleMode)
-                                            showMenu = false
-                                        },
-                                        modifier = Modifier.testTag("font_scale_option_${scaleMode.storageKey}")
-                                    )
-                                }
-                                HorizontalDivider()
                                 if (isOwner) {
                                     DropdownMenuItem(
                                         text = { Text("Dashboard Pengurus") },
@@ -294,23 +279,24 @@ fun AppShell(
                                         modifier = Modifier.testTag("topbar_admin_button")
                                     )
                                 }
+                                HorizontalDivider()
                                 DropdownMenuItem(
                                     text = {
                                         Column {
-                                            Text("Cek Pembaruan")
+                                            Text("Pengaturan")
                                             Text(
-                                                text = "Versi ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                                text = "Tema, ukuran teks, & pembaruan",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     },
-                                    leadingIcon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
                                     onClick = {
                                         showMenu = false
-                                        onCheckUpdate()
+                                        onSelectRoute(AppRoute.SETTINGS)
                                     },
-                                    modifier = Modifier.testTag("topbar_check_update_menu_item")
+                                    modifier = Modifier.testTag("topbar_settings_menu_item")
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Keluar Akun") },

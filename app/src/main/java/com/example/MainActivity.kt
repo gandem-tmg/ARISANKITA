@@ -72,7 +72,9 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.members.MembersScreen
 import com.example.ui.navigation.AppRoute
 import com.example.ui.navigation.AppShell
+import com.example.ui.onboarding.WorkspaceSelectorScreen
 import com.example.ui.onboarding.WorkspaceSetupScreen
+import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.ArisanKitaTheme
 import com.example.viewmodel.ArisanViewModel
 import com.google.firebase.Firebase
@@ -346,12 +348,21 @@ private fun AuthenticatedApp(
 
     var currentRoute by remember { mutableStateOf(AppRoute.HOME) }
     var forceSetupScreen by remember { mutableStateOf(false) }
+    var setupInitialMode by remember { mutableStateOf("pick") }
+    var hasPickedWorkspace by remember { mutableStateOf(false) }
+    var showGroupSelector by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showClaimMembersDialog by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
 
     val handleSignOut: () -> Unit = {
         signOutUser(credentialManager, scope)
+    }
+
+    val workspacesList = (workspacesState as? UiState.Success)?.data.orEmpty()
+    val ownedWorkspaces = remember(workspacesList, currentUserId) {
+        workspacesList.filter { it.ownerId == currentUserId }
     }
 
     when {
@@ -384,17 +395,71 @@ private fun AuthenticatedApp(
                 userName = currentUserName,
                 isBusy = isBusy,
                 initialJoinCode = pendingJoinCode,
+                initialMode = setupInitialMode,
+                canGoBack = activeWorkspace != null && forceSetupScreen && pendingJoinCode.isNullOrBlank(),
+                snackbarHostState = snackbarHostState,
                 onClearPendingJoinCode = onClearPendingJoinCode,
+                onBack = {
+                    forceSetupScreen = false
+                    setupInitialMode = "pick"
+                },
                 onCreateWorkspace = { name, desc, code, schedConfig, loc, amt, seed, iconUrl ->
                     onClearPendingJoinCode()
                     viewModel.createWorkspace(name, desc, code, schedConfig, loc, amt, seed, iconUrl) {
                         forceSetupScreen = false
+                        setupInitialMode = "pick"
+                        hasPickedWorkspace = true
+                        showGroupSelector = false
                         currentRoute = AppRoute.HOME
                     }
                 },
-                onRequestJoin = { code, note ->
-                    viewModel.requestJoinWorkspace(code, note)
+                onRequestJoin = { code ->
+                    viewModel.requestJoinWorkspace(code) {
+                        forceSetupScreen = false
+                        setupInitialMode = "pick"
+                        hasPickedWorkspace = true
+                        showGroupSelector = false
+                        currentRoute = AppRoute.HOME
+                    }
                 },
+                onSignOut = handleSignOut
+            )
+        }
+
+        showGroupSelector || (workspacesList.size > 1 && !hasPickedWorkspace) -> {
+            WorkspaceSelectorScreen(
+                userName = effectiveDisplayName,
+                currentUserId = currentUserId,
+                workspaces = workspacesList,
+                activeWorkspaceId = activeWorkspace?.id,
+                isBusy = isBusy,
+                canGoBack = hasPickedWorkspace && activeWorkspace != null,
+                snackbarHostState = snackbarHostState,
+                onSelectWorkspace = { selected ->
+                    viewModel.selectWorkspace(selected.id)
+                    hasPickedWorkspace = true
+                    showGroupSelector = false
+                    currentRoute = AppRoute.HOME
+                },
+                onDeleteWorkspace = { target ->
+                    viewModel.deleteWorkspace(target) { deletedActive ->
+                        val remainingCount = (workspacesList.size - 1).coerceAtLeast(0)
+                        if (deletedActive) {
+                            currentRoute = AppRoute.HOME
+                            hasPickedWorkspace = false
+                        }
+                        showGroupSelector = remainingCount > 1 || (showGroupSelector && remainingCount >= 1)
+                    }
+                },
+                onCreateNewGroup = {
+                    setupInitialMode = "create"
+                    forceSetupScreen = true
+                },
+                onJoinGroup = {
+                    setupInitialMode = "join"
+                    forceSetupScreen = true
+                },
+                onBack = { showGroupSelector = false },
                 onSignOut = handleSignOut
             )
         }
@@ -404,6 +469,13 @@ private fun AuthenticatedApp(
             LaunchedEffect(ws.id) {
                 withContext(Dispatchers.IO) {
                     FcmTopicHelper.subscribeToWorkspace(ws.id)
+                }
+            }
+            LaunchedEffect(ws.id, isOwner, ws.memberUids) {
+                if (isOwner) {
+                    viewModel.syncMemberUidsIfNeeded(ws)
+                } else {
+                    viewModel.syncSelfMemberUidsIfNeeded(ws)
                 }
             }
             val members = (membersState as? UiState.Success)?.data.orEmpty()
@@ -472,38 +544,25 @@ private fun AuthenticatedApp(
                 workspaceIconUrl = ws.iconUrl,
                 isOwner = isOwner,
                 isOnline = isOnline,
-                themeMode = themeMode,
-                fontScaleMode = fontScaleMode,
+                workspaceCount = workspacesList.size,
                 userDisplayName = effectiveDisplayName,
                 userPhotoUrl = effectivePhotoUrl,
                 googlePhotoUrl = currentUserPhotoUrl,
                 unreadNotificationCount = unreadCount,
                 snackbarHostState = snackbarHostState,
                 onSelectRoute = { currentRoute = it },
-                onSelectThemeMode = onSelectThemeMode,
-                onSelectFontScaleMode = onSelectFontScaleMode,
+                onOpenGroupSelector = {
+                    hasPickedWorkspace = true
+                    showGroupSelector = true
+                },
                 onOpenNotifications = openNotifications,
                 onOpenProfile = { showProfileDialog = true },
-                onCheckUpdate = {
-                    scope.launch {
-                        snackbarHostState.showSnackbar("Memeriksa pembaruan di GitHub...")
-                        when (val res = AppUpdateChecker.checkForUpdate()) {
-                            is AppUpdateCheckResult.UpdateAvailable -> onShowUpdatePrompt(res.info)
-                            AppUpdateCheckResult.UpToDate -> {
-                                snackbarHostState.showSnackbar(
-                                    "Aplikasi sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
-                                )
-                            }
-                            AppUpdateCheckResult.NoReleaseOrPrivate -> onShowReleasesFallback()
-                            is AppUpdateCheckResult.Error -> snackbarHostState.showSnackbar(res.message)
-                        }
-                    }
-                },
                 onSignOut = handleSignOut
             ) { _ ->
                 when (currentRoute) {
                     AppRoute.HOME -> HomeScreen(
                         workspace = ws,
+                        currentUserId = currentUserId,
                         isOwner = isOwner,
                         members = members,
                         categories = categories,
@@ -518,6 +577,7 @@ private fun AuthenticatedApp(
                         onNavigateChat = { currentRoute = AppRoute.CHAT },
                         onNavigateCommunity = { currentRoute = AppRoute.COMMUNITY },
                         onNavigateAdmin = { currentRoute = AppRoute.ADMIN },
+                        onOpenClaimMembers = { showClaimMembersDialog = true },
                         onUpdateMeetingSchedule = { schedConfig, loc ->
                             viewModel.updateMeetingSchedule(schedConfig, loc)
                         },
@@ -614,6 +674,8 @@ private fun AuthenticatedApp(
 
                     AppRoute.ADMIN -> AdminDashboardScreen(
                         workspace = ws,
+                        ownedWorkspaces = ownedWorkspaces,
+                        isBusy = isBusy,
                         members = members,
                         categories = categories,
                         transactions = transactions,
@@ -644,7 +706,58 @@ private fun AuthenticatedApp(
                         },
                         onApproveRequest = { req -> viewModel.approveJoinRequest(req) },
                         onRejectRequest = { req -> viewModel.rejectJoinRequest(req) },
-                        onOpenNewWorkspace = { forceSetupScreen = true },
+                        onSelectWorkspace = { selected ->
+                            viewModel.selectWorkspace(selected.id)
+                            hasPickedWorkspace = true
+                            currentRoute = AppRoute.HOME
+                        },
+                        onDeleteWorkspace = { target ->
+                            viewModel.deleteWorkspace(target) { deletedActive ->
+                                val remainingCount = (workspacesList.size - 1).coerceAtLeast(0)
+                                if (deletedActive) {
+                                    currentRoute = AppRoute.HOME
+                                    hasPickedWorkspace = false
+                                    showGroupSelector = remainingCount > 1
+                                }
+                            }
+                        },
+                        onOpenGroupList = {
+                            hasPickedWorkspace = true
+                            showGroupSelector = true
+                        },
+                        onOpenNewWorkspace = {
+                            setupInitialMode = "pick"
+                            forceSetupScreen = true
+                        },
+                    )
+
+                    AppRoute.SETTINGS -> SettingsScreen(
+                        themeMode = themeMode,
+                        fontScaleMode = fontScaleMode,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onSelectThemeMode = onSelectThemeMode,
+                        onSelectFontScaleMode = onSelectFontScaleMode,
+                        onCheckUpdate = {
+                            if (!isCheckingUpdate) {
+                                scope.launch {
+                                    isCheckingUpdate = true
+                                    try {
+                                        when (val res = AppUpdateChecker.checkForUpdate()) {
+                                            is AppUpdateCheckResult.UpdateAvailable -> onShowUpdatePrompt(res.info)
+                                            AppUpdateCheckResult.UpToDate -> {
+                                                snackbarHostState.showSnackbar(
+                                                    "Aplikasi sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+                                                )
+                                            }
+                                            AppUpdateCheckResult.NoReleaseOrPrivate -> onShowReleasesFallback()
+                                            is AppUpdateCheckResult.Error -> snackbarHostState.showSnackbar(res.message)
+                                        }
+                                    } finally {
+                                        isCheckingUpdate = false
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }

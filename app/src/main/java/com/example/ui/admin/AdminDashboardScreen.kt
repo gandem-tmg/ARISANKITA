@@ -10,12 +10,15 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,11 +42,13 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,11 +98,14 @@ import com.example.ui.components.frequencyDisplayLabel
 import com.example.ui.components.scrollReveal
 import com.example.ui.components.toMeetingConfig
 import com.example.ui.components.treasurerCategoryNames
+import com.example.ui.onboarding.DeleteWorkspaceConfirmDialog
 import com.example.ui.theme.JetBrainsMono
 
 @Composable
 fun AdminDashboardScreen(
     workspace: Workspace,
+    ownedWorkspaces: List<Workspace> = listOf(workspace),
+    isBusy: Boolean = false,
     members: List<ArisanMember>,
     categories: List<DuesCategory>,
     transactions: List<FinanceTransaction>,
@@ -120,6 +128,9 @@ fun AdminDashboardScreen(
     onBroadcastAnnouncement: (title: String, body: String, priority: String) -> Unit,
     onApproveRequest: (JoinRequest) -> Unit,
     onRejectRequest: (JoinRequest) -> Unit,
+    onSelectWorkspace: (Workspace) -> Unit = {},
+    onDeleteWorkspace: (Workspace) -> Unit = {},
+    onOpenGroupList: () -> Unit = {},
     onOpenNewWorkspace: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -136,6 +147,7 @@ fun AdminDashboardScreen(
     var showInviteDialog by remember { mutableStateOf(false) }
     var showCommitteePicker by remember { mutableStateOf(false) }
     var editingCommitteeMember by remember { mutableStateOf<ArisanMember?>(null) }
+    var pendingDeleteWorkspace by remember { mutableStateOf<Workspace?>(null) }
     var notifGranted by remember { mutableStateOf(LocalNotificationHelper.canPostNotifications(context)) }
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -319,11 +331,139 @@ fun AdminDashboardScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Bagikan Kode Undangan")
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenGroupList,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_open_group_list_button")
+                        ) {
+                            Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Daftar Grup (${ownedWorkspaces.size})", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenNewWorkspace,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_new_workspace_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Buat / Gabung", maxLines = 1)
+                        }
+                    }
                     OutlinedButton(
-                        onClick = onOpenNewWorkspace,
-                        modifier = Modifier.fillMaxWidth()
+                        onClick = { pendingDeleteWorkspace = workspace },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("admin_delete_current_workspace_button")
                     ) {
-                        Text("Buat / Gabung Grup Lain (Kode / QR)")
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Hapus Grup Ini")
+                    }
+                }
+            }
+        }
+
+        // Daftar Grup yang Dibuat Pembuat (jika lebih dari satu)
+        if (ownedWorkspaces.size > 1) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(20.dp),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth().scrollReveal(index = 1)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Grup yang Anda Buat (${ownedWorkspaces.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Ketuk grup untuk berpindah pengelolaan, atau ketuk ikon hapus untuk menghapus grup.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        ownedWorkspaces.forEach { owned ->
+                            val isActive = owned.id == workspace.id
+                            Surface(
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isActive && !isBusy) {
+                                        onSelectWorkspace(owned)
+                                    }
+                                    .testTag("admin_owned_group_${owned.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    GroupIcon(
+                                        iconUrl = owned.iconUrl,
+                                        groupName = owned.name,
+                                        sizeDp = 36,
+                                        showBorder = true
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = owned.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                        Text(
+                                            text = if (isActive) {
+                                                "Aktif • Kode ${owned.inviteCode}"
+                                            } else {
+                                                "Kode ${owned.inviteCode} • Putaran #${owned.currentRound}"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { pendingDeleteWorkspace = owned },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.testTag("admin_delete_owned_${owned.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Hapus grup ${owned.name}",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -920,6 +1060,18 @@ fun AdminDashboardScreen(
             categories = categories,
             draws = draws,
             onDismiss = { showInviteDialog = false }
+        )
+    }
+
+    pendingDeleteWorkspace?.let { target ->
+        DeleteWorkspaceConfirmDialog(
+            workspace = target,
+            isBusy = isBusy,
+            onConfirm = {
+                pendingDeleteWorkspace = null
+                onDeleteWorkspace(target)
+            },
+            onDismiss = { pendingDeleteWorkspace = null }
         )
     }
 }

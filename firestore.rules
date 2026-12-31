@@ -55,6 +55,22 @@ service cloud.firestore {
       return isSignedIn() && (request.auth.uid in data.memberUids || data.ownerId == request.auth.uid);
     }
 
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn() &&
+             isValidId(workspaceId) &&
+             exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.memberUids;
+    }
+
+    function isMemberSelfAppendMemberUids(workspaceId) {
+      return isWorkspaceMember(workspaceId) &&
+             !(request.auth.uid in existing().memberUids) &&
+             request.auth.uid in incoming().memberUids &&
+             incoming().memberUids.hasAll(existing().memberUids) &&
+             incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+    }
+
     // --- VALIDATION HELPERS ---
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -375,10 +391,24 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(workspaceId) &&
                        isValidWorkspace(incoming()) &&
-                       (existing().ownerId == request.auth.uid || isAdmin()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconUrl', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerName', 'memberUids', 'updatedAt']);
+                       (
+                         (
+                           (existing().ownerId == request.auth.uid || isAdmin()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconUrl', 'inviteCode', 'meetingSchedule', 'meetingLocation', 'meetingFrequency', 'meetingInterval', 'meetingIntervalUnit', 'nextMeetingDateMillis', 'nextMeetingTime', 'nextMeetingHost', 'nextMeetingNotes', 'arisanAmount', 'currentRound', 'ownerName', 'memberUids', 'updatedAt'])
+                         ) ||
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           exists(/databases/$(database)/documents/invite_codes/$(existing().inviteCode)) &&
+                           get(/databases/$(database)/documents/invite_codes/$(existing().inviteCode)).data.workspaceId == workspaceId &&
+                           get(/databases/$(database)/documents/invite_codes/$(existing().inviteCode)).data.active == true
+                         )
+                       );
 
       allow delete: if isSignedIn() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
 
@@ -422,7 +452,10 @@ service cloud.firestore {
       // 4b. Arisan Members Directory
       match /members/{memberId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(memberId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -443,8 +476,9 @@ service cloud.firestore {
                              (existing().ownerId == request.auth.uid || isAdmin()) &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'contactLabel', 'role', 'committeeRole', 'treasurerCategoryIds', 'slotNumber', 'winCount', 'wonCurrentCycle', 'joinArisan', 'linkedUid', 'lastWonRound', 'updatedAt'])
                            ) ||
+                           isMemberSelfAppendMemberUids(workspaceId) ||
                            (
-                             isSharedSubcollectionMember(existing()) &&
+                             (isSharedSubcollectionMember(existing()) || isWorkspaceMember(workspaceId)) &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']) &&
                              (
                                ((!('linkedUid' in existing()) || existing().linkedUid == '') && incoming().linkedUid == request.auth.uid) ||
@@ -459,7 +493,10 @@ service cloud.firestore {
       // 4c. Dues Categories
       match /dues_categories/{catId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(catId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -473,10 +510,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(catId) &&
                          isValidDuesCategory(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'defaultAmount', 'customAmount', 'mandatory', 'categoryType', 'description', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'defaultAmount', 'customAmount', 'mandatory', 'categoryType', 'description', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(catId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -484,7 +526,10 @@ service cloud.firestore {
       // 4d. Dues Payments
       match /dues_payments/{payId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(payId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -498,10 +543,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(payId) &&
                          isValidDuesPayment(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberName', 'categoryName', 'period', 'amount', 'status', 'note', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberName', 'categoryName', 'period', 'amount', 'status', 'note', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(payId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -509,7 +559,10 @@ service cloud.firestore {
       // 4e. Transparent Finance Ledger Transactions
       match /transactions/{txId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(txId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -523,10 +576,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(txId) &&
                          isValidTransaction(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'txType', 'categoryName', 'description', 'amount', 'recordedByName', 'dateLabel', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'txType', 'categoryName', 'description', 'amount', 'recordedByName', 'dateLabel', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(txId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -534,7 +592,10 @@ service cloud.firestore {
       // 4f. Draw History (Kocokan Undian)
       match /draws/{drawId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(drawId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -548,10 +609,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(drawId) &&
                          isValidDrawRecord(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'notes', 'receivedByWinner', 'receivedAmount', 'receivedDateLabel', 'receivedNote', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'notes', 'receivedByWinner', 'receivedAmount', 'receivedDateLabel', 'receivedNote', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(drawId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -559,7 +625,10 @@ service cloud.firestore {
       // 4g. Announcements
       match /announcements/{annId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(annId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -573,10 +642,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(annId) &&
                          isValidAnnouncement(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'body', 'priority', 'authorName', 'dateLabel', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'body', 'priority', 'authorName', 'dateLabel', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(annId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -584,7 +658,10 @@ service cloud.firestore {
       // 4h. Gallery Items
       match /gallery_items/{itemId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(itemId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -598,10 +675,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(itemId) &&
                          isValidGalleryItem(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'caption', 'photoUri', 'presetKey', 'dateLabel', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'caption', 'photoUri', 'presetKey', 'dateLabel', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(itemId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -609,7 +691,10 @@ service cloud.firestore {
       // 4i. Custom Menus created by Pengurus/Admin
       match /custom_menus/{menuId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(menuId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -623,10 +708,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(menuId) &&
                          isValidCustomMenu(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'subtitle', 'content', 'iconKey', 'menuType', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'subtitle', 'content', 'iconKey', 'menuType', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(menuId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -697,7 +787,10 @@ service cloud.firestore {
       // 4k. Activity & Personal Notification Feed
       match /notifications/{notifId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(notifId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -711,10 +804,15 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(notifId) &&
                          isValidActivityNotification(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(notifId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
@@ -722,7 +820,10 @@ service cloud.firestore {
       // 4l. Member Loans & Repayments (Peminjaman & Pengembalian)
       match /loans/{loanId} {
         allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(loanId) && (isSharedSubcollectionMember(existing()) || isAdmin());
-        allow list: if isSignedIn() && isSharedSubcollectionMember(resource.data);
+        allow list: if isSignedIn() && (
+          isSharedSubcollectionMember(resource.data) ||
+          (isWorkspaceMember(workspaceId) && resource.data.ownerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId)
+        );
 
         allow create: if isSignedIn() &&
                          isValidId(workspaceId) &&
@@ -736,12 +837,17 @@ service cloud.firestore {
                          isValidId(workspaceId) &&
                          isValidId(loanId) &&
                          isValidMemberLoan(incoming()) &&
-                         (existing().ownerId == request.auth.uid || isAdmin()) &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().memberId == existing().memberId &&
                          incoming().principalAmount == existing().principalAmount &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'returnedAmount', 'remainingAmount', 'status', 'note', 'lastReturnDateLabel', 'updatedAt']);
+                         (
+                           (
+                             (existing().ownerId == request.auth.uid || isAdmin()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'returnedAmount', 'remainingAmount', 'status', 'note', 'lastReturnDateLabel', 'updatedAt'])
+                           ) ||
+                           isMemberSelfAppendMemberUids(workspaceId)
+                         );
 
         allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(loanId) && (existing().ownerId == request.auth.uid || isAdmin());
       }
